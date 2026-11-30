@@ -1,4 +1,9 @@
-# run.example.toml - one run of cbed_standalone. Relative paths are relative to this file.
+# run.example.toml - one run of cbed_standalone, from MOM6 output. Relative paths are
+# relative to this file.
+#
+# The absolute paths below are the data on Explorer (the 1D NEUS25 run); replace them
+# with your own MOM6 output. To start from scratch, copy a tests/*.toml instead: they
+# need no model output (README section 3).
 #
 #   pixi shell                    (in cbed_standalone_fortran/)
 #   python python/make_forcing_mom6.py history /scratch/d.sasaki/mom_experiments2/202611_cbed/cbed_1D_station/MOM6_COBALT_NEUS25_1D/model/history/seg03 forcing/neus25_seg03

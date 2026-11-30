@@ -12,14 +12,28 @@
 #   4. check.py compares the runs and checks the results.
 #
 #   cd cbed_standalone_fortran
-#   tests/run_tests.sh [intel]     bin/cbed_standalone      (./build.sh; MPI from mpi.env)
-#   tests/run_tests.sh gnu         bin/cbed_standalone_gnu  (pixi run -e gnu ./build.sh gnu)
+#   tests/run_tests.sh [intel|gnu]
 #
+#   intel   bin/cbed_standalone      (./build.sh intel), with the environment INTEL_ENV loads
+#           (mpi.env, Explorer's: edit it for your machine, README section 2)
+#   gnu     bin/cbed_standalone_gnu  (pixi run -e gnu ./build.sh gnu), with the pixi MPI
+#   default the Intel build if it exists, else the GNU build.
+#
+# The runs use OpenMPI's mpiexec options (--map-by); with another MPI, edit run_mpi below.
 # Everything is written under tests/synthetic and tests/runs/<toolchain> (ignored by git).
 set -eo pipefail
 cd "$(dirname "$0")/.."
 HERE=$(pwd)
-TOOLCHAIN=${1:-intel}
+INTEL_ENV=${INTEL_ENV-$HERE/mpi.env}        # as in build.sh
+TOOLCHAIN=${1:-}
+if [ -z "$TOOLCHAIN" ]; then
+    if [ -x bin/cbed_standalone ]; then TOOLCHAIN=intel
+    elif [ -x bin/cbed_standalone_gnu ]; then TOOLCHAIN=gnu
+    else
+        echo "no program built: ./build.sh intel, or pixi run -e gnu ./build.sh gnu" >&2
+        exit 1
+    fi
+fi
 case $TOOLCHAIN in
     intel) BINARY=$HERE/bin/cbed_standalone ;;
     gnu)   BINARY=$HERE/bin/cbed_standalone_gnu ;;
@@ -36,7 +50,7 @@ run_mpi() {
     if [ "$TOOLCHAIN" = gnu ]; then
         pixi run -e gnu mpiexec "$@"
     else
-        (source "$HERE/mpi.env" && mpiexec "$@")
+        (if [ -n "$INTEL_ENV" ]; then source "$INTEL_ENV" > /dev/null; fi && mpiexec "$@")
     fi
 }
 

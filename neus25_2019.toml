@@ -1,5 +1,10 @@
 # neus25_2019.toml - CBED on the NEUS25 grid for 2019, forced by 202611_nocbed (CBED off).
 #
+# The absolute paths below are the data on Explorer; replace them with your own MOM6
+# output. The layout (6 x 12 with an automatic mask table = 56 ranks), segment_months
+# and the 1 h time limit of run.sbatch are those of that grid and cluster: change them
+# for yours (README sections 6 and 2).
+#
 #   pixi shell                    (in cbed_standalone_fortran/)
 #   python python/prepare.py neus25_2019.toml runs/neus25_2019
 #   exit                          (leave the pixi shell)
@@ -25,7 +30,7 @@ end = "2020-01-01"
 dt = 1200.0                     # as the NEUS25 run (DT_THERM)
 output_interval = 86400.0       # daily means
 periodic = false
-segment_months = 1              # one job per month (sharing: 1 h limit)
+segment_months = 1              # one job per month (Explorer's sharing partition: 1 h limit)
 # The cost per day grows from winter to summer (CBED's adaptive sub-steps, README §6.3):
 # Jan 558 s ... Jul ~2600 s on 56 ranks. In the 2019 run, Aug-Dec were therefore run in
 # 15-day segments (cbed.seg08.nml ... cbed.seg18.nml). For a new run use instead:

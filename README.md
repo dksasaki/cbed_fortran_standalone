@@ -8,9 +8,9 @@ tables). It writes time means and a restart that MOM6 can read.
 
 Python prepares the inputs: it maps the files to one standard, checks every
 value the model will use, and writes a run directory with a namelist. A
-synthetic test (section 3) runs in two minutes without any model output; on
-NEUS25 the program reproduces the Python column runner `cbed_fortran_py`, itself
-checked against MOM6, to within 1e-14 (section 10).
+synthetic case (section 3) needs no model output, so the program can be tried
+anywhere. It was developed on the Explorer cluster: its build and job scripts
+carry Explorer's settings, and section 2 lists what to edit for another machine.
 
 **Acknowledgements.** CBED is the work of Subhadeep Rakshit, Jessica Luo and
 Charlie Stock; this program runs their model. Please cite
@@ -41,12 +41,12 @@ cbed_standalone_fortran/
 ├── README.md
 ├── .gitignore                build products, the pixi environment, data, logs
 ├── pixi.toml                 environments: default (Python), gnu (gfortran, OpenMPI, netCDF)
-├── build.sh                  builds the program: ./build.sh [intel|gnu] (section 2)
-├── mpi.env                   the model's Intel compilers, OpenMPI, netCDF (section 9)
-├── run.sbatch                one SLURM job: one namelist of a run directory
+├── build.sh                  builds the program: ./build.sh intel|gnu; edit its site settings (section 2)
+├── mpi.env                   Explorer's Intel environment: replace it for your machine (section 2)
+├── run.sbatch                one SLURM job (Explorer's directives: edit them, section 2)
 ├── submit.sh                 submits a run directory; segments chain (section 6)
-├── run.example.toml          1D NEUS25 from MOM6 output, 2018, 4 ranks (optional)
-├── neus25_2019.toml          regional NEUS25 from MOM6 output, 2019, 56 ranks (optional)
+├── run.example.toml          1D NEUS25 from MOM6 output, 2018, 4 ranks (optional; Explorer's paths)
+├── neus25_2019.toml          regional NEUS25 from MOM6 output, 2019, 56 ranks (optional; Explorer's paths)
 ├── tests/                    the synthetic test (section 3)
 │   ├── run_tests.sh              the whole test: inputs, runs, checks
 │   ├── make_synthetic.py         writes the synthetic inputs with xarray
@@ -85,23 +85,40 @@ each binary (`bin/*.source.txt`).
 
 ### Building
 
-Two toolchains, chosen with the argument of `build.sh`:
+> [!warning] Edit `build.sh` for your machine
+> The settings at the top of `build.sh` (the block "SITE SETTINGS") are Explorer's.
+> **In every case, set `CBED_SRC` to your copy of the model's `generic_CBED.F90`**:
+> the default is a path on Explorer. The other settings, and the other files that
+> carry Explorer's settings, are listed under "Adapting to your machine" below.
 
-| toolchain | command | binary | where it runs |
+`build.sh` takes the toolchain as its argument; there is no default:
+
+| toolchain | command | binary | needs |
 |---|---|---|---|
-| `intel` (default) | `./build.sh` | `bin/cbed_standalone` | Explorer's Intel nodes, with the model's own Intel ifx, OpenMPI and netCDF and the REPRO flags of its `intel.mk` (`mpi.env`) |
-| `gnu` | `pixi run -e gnu ./build.sh gnu` | `bin/cbed_standalone_gnu` | any x86-64 machine: gfortran, OpenMPI and netCDF-Fortran from conda-forge (`pixi install -e gnu`), with the GNU flags of the model's `amd.mk` (REPRO, without `-march`) |
+| `intel` | `./build.sh intel` | `bin/cbed_standalone` | an Intel compiler, MPI and netCDF-Fortran, loaded by `INTEL_ENV`. On Explorer these are the model's own (`mpi.env`), with the REPRO flags of its `intel.mk` |
+| `gnu` | `pixi run -e gnu ./build.sh gnu` | `bin/cbed_standalone_gnu` | nothing but pixi: gfortran, OpenMPI and netCDF-Fortran from conda-forge (`pixi install -e gnu`), with the GNU flags of the model's `amd.mk` (REPRO, without `-march`); any x86-64 Linux machine |
 
 The Intel build is the one that matches the MOM6 executable; the GNU build makes
 the program portable. Both compile the same sources.
 
-> [!warning] The Intel build is machine-dependent
-> `build.sh` and `mpi.env` hard-code the path of the model build (`MODEL=...`),
-> its `intel.env` (Intel compiler modules, and OpenMPI, netCDF and HDF5 under
-> `.../20250720_trying_archi/libraries`) and the flags of its `intel.mk`;
-> `run.sbatch` names Explorer's partition and Intel node types. On another
-> machine, use the GNU build, or point `MODEL` and `mpi.env` to that machine's
-> model build; the SLURM directives of `run.sbatch` must match the cluster.
+### Adapting to your machine
+
+Everything specific to Explorer is in these files; `src/` and `python/` contain
+no machine-specific paths.
+
+| file | Explorer's settings | what to do elsewhere |
+|---|---|---|
+| `build.sh`, block "SITE SETTINGS" | `CBED_SRC`, the model's `generic_CBED.F90`; `INTEL_ENV`, the file that loads the Intel environment (`mpi.env`); `FC`, the MPI wrapper `mpifort`; `INTEL_FFLAGS`, `GNU_FFLAGS`, the model's compiler flags | edit them in the file, or export `CBED_SRC`, `INTEL_ENV` or `FC` before running. For `INTEL_ENV` use a file that loads your Intel compiler, MPI and netCDF-Fortran, or `""` if your shell has them. Keep `-r8` (`-fdefault-real-8`): the model needs it |
+| `mpi.env` | the model's Intel build on Explorer (`builds/explorer/intel.env`), and OpenMPI settings for its nodes | the simplest edit: replace its contents by what loads your environment (`build.sh`, `run.sbatch` and `tests/run_tests.sh` all use it). Not needed for the GNU build |
+| `run.sbatch` | the `#SBATCH` lines: partition `sharing`, 1 h, one node, node types `cascadelake\|sapphirerapids`; the block "how to start the program": `mpi.env`, `mpiexec`, `bin/cbed_standalone` | edit the lines (remove the node constraint if your cluster has none), or override the options with `submit.sh` (below). For the GNU build, use the commented lines in the block |
+| `tests/run_tests.sh` | OpenMPI's `mpiexec --map-by` | with another MPI, edit the function `run_mpi` |
+| `run.example.toml`, `neus25_2019.toml` | absolute paths of Explorer's MOM6 output; the layout and segment length of that grid | replace by your data. The files in `tests/` have relative paths and need no model output: copy one of them to start |
+
+An MPI other than OpenMPI also needs its own options for `--bind-to none` in
+`run.sbatch`. A machine without SLURM does not need `run.sbatch` and `submit.sh`
+at all (see Running).
+
+Versions used for the results of section 10:
 
 | library | version | used for |
 |---|---|---|
@@ -115,7 +132,7 @@ the program portable. Both compile the same sources.
 
 ```bash
 cd cbed_standalone_fortran
-./build.sh                    # once (or the GNU build, above)
+./build.sh intel              # once, after editing build.sh (or the GNU build, above)
 pixi install                  # once: the Python environment in .pixi/
 pixi shell                    # a shell in that environment
 python python/make_forcing_mom6.py raw RAW_DIR YEAR STATIC POROSITY forcing/CASE   # from MOM6 output (section 7)
@@ -130,9 +147,22 @@ runs a single command without opening a shell. Leave the pixi shell before
 `submit.sh`: SLURM jobs inherit the environment they are submitted from, and the
 pixi `PATH` could put conda's netCDF or MPI tools ahead of the model's.
 
-`submit.sh` and `run.sbatch` run the Intel build on partition `sharing` (1 h
-limit), one node, Intel nodes only (`--constraint=cascadelake|sapphirerapids`);
-the log is `cbed_sa.<jobid>.out` in `cbed_standalone_fortran/`.
+`run.sbatch` as shipped is Explorer's: partition `sharing` (1 h limit), one node,
+Intel node types, the Intel build; the log is `cbed_sa.<jobid>.out` in
+`cbed_standalone_fortran/`. Edit its `#SBATCH` lines (above), or override the
+SLURM options on the command line; they apply to every segment:
+
+```bash
+./submit.sh runs/CASE --partition=short --time=04:00:00
+```
+
+Without SLURM, run each namelist of the run directory by hand, in order, after
+loading the build's environment:
+
+```bash
+cd runs/CASE
+mpiexec -np "$(cat ranks)" ../../bin/cbed_standalone cbed.nml       # or cbed.seg01.nml, cbed.seg02.nml, ...
+```
 
 ### Cost
 
@@ -157,9 +187,10 @@ then prepares four runs, runs them on the current node and checks them.
 
 ```bash
 cd cbed_standalone_fortran
-./build.sh              # once (section 2)
-tests/run_tests.sh      # about 2 minutes; writes tests/synthetic and tests/runs/intel
-tests/run_tests.sh gnu  # the same with the GNU build (bin/cbed_standalone_gnu)
+./build.sh intel        # once (section 2), or: pixi run -e gnu ./build.sh gnu
+tests/run_tests.sh      # about 2 minutes; the Intel build if built, else the GNU build
+tests/run_tests.sh gnu  # the GNU build (bin/cbed_standalone_gnu) explicitly
+                        # writes tests/synthetic and tests/runs/<toolchain>
 ```
 
 **The inputs** are typical of the NEUS25 shelf at 156 m (the 1D NEUS25 run of
@@ -263,11 +294,11 @@ Writes standard files from MOM6 output (section 7):
 | `history` | `HISTORY_DIR OUT_DIR` | a 1D history folder: `ocean_cobalt_btm`, `ocean_cobalt_tracers_month_z`, `ocean_daily`, `ocean_static`, `ocean_cbed_day` |
 | `raw` | `RAW_DIR YEAR STATIC POROSITY OUT_DIR` | one year of monthly files `*.cobalt_btm_YYYY_MM.nc`, `*.cobalt_tracers_YYYY_MM.nc`, `*.ocean_daily2d__YYYY_MM.nc`; an `ocean_static.nc`; the `data_override` porosity file |
 
-### `build.sh [intel|gnu]`, `submit.sh RUN_DIR [sbatch options]`, `run.sbatch RUN_DIR [NAMELIST]`
+### `build.sh intel|gnu`, `submit.sh RUN_DIR [NAMELIST] [sbatch options]`, `run.sbatch RUN_DIR [NAMELIST]`
 `build.sh` compiles the program with one toolchain (section 2). `submit.sh`
-submits the first namelist of a run directory with `RUN_DIR/ranks` ranks;
-`run.sbatch` runs one namelist and, if it ends well, submits the next segment
-(section 6).
+submits a namelist of a run directory (default: the first) with `RUN_DIR/ranks`
+ranks and the given sbatch options; `run.sbatch` runs one namelist and, if it
+ends well, submits the next segment with the same options (section 6).
 
 ## 5. Time: forcing and output means
 
@@ -377,12 +408,13 @@ next step (`cbed_b_*_acc`). It is written and read without conversion
 (section 7), so a segment restarts CBED as the coupled model would.
 
 `./submit.sh RUN_DIR` submits the first segment; each job that ends well
-submits the next, so one job is queued at a time (the QOS limits queued jobs
-per user). A failed segment stops the chain; to resume, submit it again:
+submits the next, with the same SLURM options, so one job is queued at a time
+(some clusters, Explorer among them, limit the queued jobs per user). A failed
+segment stops the chain; to resume, submit it again by name:
 
 ```bash
 cd cbed_standalone_fortran
-sbatch -n "$(cat RUN_DIR/ranks)" run.sbatch RUN_DIR cbed.segNN.nml
+./submit.sh RUN_DIR cbed.segNN.nml [sbatch options]
 ```
 
 A segment must finish within the limit with a minute to spare (reading inputs,
@@ -394,7 +426,7 @@ remaining segments can be rewritten at any point of a chain.
 > `generic_CBED.seg07.res.nc`. Since a summer month takes close to the 1 h
 > limit, August–December are prepared as 15-day segments
 > (`cbed.seg08.nml` … `cbed.seg18.nml`, `neus25_2019.toml`). To finish the
-> year, submit `cbed.seg08.nml` as above; the chain continues to `seg18`.
+> year, run `./submit.sh runs/neus25_2019 cbed.seg08.nml`; the chain continues to `seg18`.
 
 ## 7. Inputs: what goes where, and in which format
 
@@ -527,10 +559,10 @@ instead of 4 s.
   COBALT settings change.
 - **One water level.** Only the bottom cell is represented (`nk = 1`), at the
   bottom depth of the static file.
-- **Intel build, Intel nodes.** Like the model's Intel build, `bin/cbed_standalone`
+- **Intel build, Intel CPUs.** Like the model's Intel build, `bin/cbed_standalone`
   stops on AMD CPUs ("Please verify that both the operating system and the
-  processor support Intel(R) X87, …"). The GNU build runs on any x86-64 CPU.
-- **MPI transport.** `intel.env` pins UCX to InfiniBand and asks for the
+  processor support Intel(R) X87, …"). The GNU build runs on any x86-64 CPU (Linux: the pixi environment is linux-64).
+- **MPI transport on Explorer.** `intel.env` pins UCX to InfiniBand and asks for the
   `openib` transport, which OpenMPI 5 does not have, and not every `sharing`
   node has InfiniBand. `mpi.env` uses OpenMPI's shared memory and TCP instead;
   the ranks exchange little data (only the output, gathered on rank 0).
