@@ -1,7 +1,7 @@
 """
 prepare.py - a run directory for cbed_standalone, from standard files and a run.toml.
 
-    python prepare.py run.toml RUN_DIR        (pixi run cbed-sa-prepare run.toml RUN_DIR)
+    python python/prepare.py run.toml RUN_DIR          (in the pixi shell)
 
 Reads the standard forcing, static and restart files named in run.toml (see
 run.example.toml; dimension names mapped by standard.toml), checks them, and writes:
@@ -72,6 +72,7 @@ def open_normalized(path, std, raw=False):
 
 
 def without_time(da):
+    """A restart variable without its time dimension (length 1), if it has one."""
     return da.squeeze('time', drop=True) if 'time' in da.dims else da
 
 
@@ -122,13 +123,13 @@ def missing_columns(run, depth, porosity, state, acc, forcing):
     for ds, names in forcing:
         for name in names:
             ok &= np.isfinite(ds[name].transpose('time', 'lat', 'lon').values).all(axis=0)
-    return [(int(j), int(i)) for j, i in zip(*np.nonzero(run & ~ok))]
+    return [(int(j), int(i)) for j, i in zip(*np.nonzero(run & ~ok), strict=True)]
 
 
 def grid_axes(ds, shape):
     """1-D lat, lon coordinates of the forcing grid (indices if the file has none)."""
     axes = {}
-    for name, size in zip(('lat', 'lon'), shape):
+    for name, size in zip(('lat', 'lon'), shape, strict=True):
         if name in ds.coords and ds[name].dims == (name,):
             axes[name] = ds[name].values.astype(np.float64)
         else:
@@ -153,6 +154,7 @@ def write_forcing(ds, names, path, t0, run, start, calendar, periodic):
 
 
 def write_static(path, depth, porosity, run, axes):
+    """depth, porosity, mask on (lat, lon); land 0."""
     out = xr.Dataset({
         'depth': (('lat', 'lon'), np.where(run, depth, 0.0), {'units': 'm'}),
         'porosity': (('lat', 'lon'), np.where(run, porosity, 0.0), {'units': '1'}),
@@ -194,7 +196,17 @@ def compute_extent(n, ndivs):
             stop = start + math.ceil((imax - start + 1) / (ndmax - ndiv)) - 1
         begin[ndiv], end[ndiv] = start, stop
         start = stop + 1
-    return list(zip(begin, end))
+    return list(zip(begin, end, strict=True))
+
+
+def read_mask_table(path, nx, ny):
+    """The masked blocks (i, j), 1-based, of an FMS mask table for layout nx x ny."""
+    with open(path) as f:
+        rows = [line.replace(',', ' ').split() for line in f if line.strip()]
+    if tuple(int(v) for v in rows[1]) != (nx, ny):
+        raise ValueError(f'the mask table {path} is for layout {rows[1]}, not {nx} x {ny}')
+    n_masked = int(rows[0][0])
+    return [(int(i), int(j)) for i, j in rows[2:2 + n_masked]]
 
 
 def block_layout(cfg, run, run_dir):
@@ -207,30 +219,26 @@ def block_layout(cfg, run, run_dir):
     nlat, nlon = run.shape
     if nx < 1 or ny < 1 or nx > nlon or ny > nlat:
         raise ValueError(f'layout {nx} x {ny} does not fit the grid {nlon} x {nlat}')
-    cols, rows = compute_extent(nlon, nx), compute_extent(nlat, ny)
+    lon_blocks, lat_blocks = compute_extent(nlon, nx), compute_extent(nlat, ny)
+    # (i, j) of each block, 1-based, in FMS order (i fastest) -> has it a column to run?
     has_columns = {(bi + 1, bj + 1): bool(run[j0 - 1:j1, i0 - 1:i1].any())
-                   for bj, (j0, j1) in enumerate(rows) for bi, (i0, i1) in enumerate(cols)}
+                   for bj, (j0, j1) in enumerate(lat_blocks)
+                   for bi, (i0, i1) in enumerate(lon_blocks)}
     table = cfg['parallel']['mask_table']
     if not table:
         return nx * ny, ''
     if table == 'auto':
-        masked = [b for b in sorted(has_columns, key=lambda b: (b[1], b[0]))
-                  if not has_columns[b]]
+        masked = [block for block, used in has_columns.items() if not used]
         name = f'mask_table.{len(masked)}.{nx}x{ny}'
         lines = [str(len(masked)), f'{nx}, {ny}'] + [f'{i}, {j}' for i, j in masked]
         (run_dir / name).write_text('\n'.join(lines) + '\n')
         return nx * ny - len(masked), name
-    with open(table) as f:
-        rows_in_file = [line.replace(',', ' ').split() for line in f if line.strip()]
-    n_masked = int(rows_in_file[0][0])
-    if tuple(int(v) for v in rows_in_file[1]) != (nx, ny):
-        raise ValueError(f'the mask table {table} is for layout {rows_in_file[1]}')
-    masked = [(int(i), int(j)) for i, j in rows_in_file[2:2 + n_masked]]
-    lost = [b for b in masked if has_columns[b]]
+    masked = read_mask_table(table, nx, ny)
+    lost = [block for block in masked if has_columns[block]]
     if lost:
         raise ValueError(f'the mask table {table} masks blocks with columns to run: {lost}')
     shutil.copy(table, run_dir)
-    return nx * ny - n_masked, Path(table).name
+    return nx * ny - len(masked), Path(table).name
 
 
 def segments(cfg, calendar, t0):
@@ -258,7 +266,7 @@ def segments(cfg, calendar, t0):
     if bounds[-1] != end:
         bounds.append(end)
     result = []
-    for a, b in zip(bounds[:-1], bounds[1:]):
+    for a, b in zip(bounds[:-1], bounds[1:], strict=True):
         sa, sb = (float(standard.to_seconds(x, calendar)) for x in (a, b))
         n = int(round((sb - sa) / dt))
         if abs(n * dt - (sb - sa)) > 1e-6:
@@ -268,7 +276,7 @@ def segments(cfg, calendar, t0):
 
 
 def namelist(cfg, forcing_files, segment, files, output_every, calendar, table):
-    """cbed.nml (Fortran namelist, commented) for one segment."""
+    """cbed.nml (Fortran namelist, one entry per line, comments aligned) for one segment."""
     t, o, p = cfg['time'], cfg.get('output', {}), cfg['parallel']
     start_time, nsteps, start_date = segment
     initial, output, restart = files
@@ -277,35 +285,89 @@ def namelist(cfg, forcing_files, segment, files, output_every, calendar, table):
     if unknown:
         raise ValueError(f'unknown output fields {unknown}; choose from {OUTPUT_FIELDS}')
 
-    def text(values):
+    def text(*values):
         return ', '.join(f"'{v}'" for v in values)
 
     def logical(value):
         return '.true.' if value else '.false.'
 
-    return f"""! the settings of cbed_standalone, written by prepare.py
-! (times are seconds since the run start {t['start']}; the forcing files use that origin)
-&cbed_nml
-  forcing_files = {text(forcing_files)}
-  static_file   = 'static.nc'              ! depth, porosity, mask (lat, lon)
-  initial_file  = '{initial}'   ! generic_CBED.res.nc layout
-  start_time    = {start_time}             ! [s] this run starts at {start_date}
-  dt            = {float(t['dt'])}         ! model step [s]: one CBED call per step
-  nsteps        = {nsteps}                 ! run length = nsteps * dt
-  output_every  = {output_every}           ! steps averaged into one output record
-  periodic      = {logical(t.get('periodic', False))}   ! repeat the forcing span
-  start_date    = '{start_date}'   ! for the output time units
-  calendar      = '{calendar}'
-  rho0          = {float(cfg['model']['rho0'])}
-  adaptive      = {logical(cfg['model']['adaptive'])}   ! CBED's sub-stepping inside dt
-  output_file   = '{output}'
-  restart_file  = '{restart}'   ! the final state, written at the end
-  output_fields = {text(fields)}
-  deflate_level = {int(o.get('deflate_level', 1))}   ! 0 = no compression
-  layout        = {p['layout'][0]}, {p['layout'][1]}   ! lon x lat blocks
-  mask_table    = '{table}'   ! FMS mask table; '' = every block gets a rank
-/
-"""
+    entries = [   # (name, value, comment)
+        ('forcing_files', text(*forcing_files), 'standard forcing files'),
+        ('static_file', text('static.nc'), 'depth, porosity, mask (lat, lon)'),
+        ('initial_file', text(initial), 'initial state, generic_CBED.res.nc layout'),
+        ('start_time', start_time, f'[s since the origin] this run starts {start_date}'),
+        ('dt', float(t['dt']), 'model step [s]: one CBED call per step'),
+        ('nsteps', nsteps, 'run length = nsteps * dt'),
+        ('output_every', output_every, 'steps averaged into one output record'),
+        ('periodic', logical(t.get('periodic', False)), 'repeat the forcing span'),
+        ('start_date', text(start_date), 'for the time units of the output'),
+        ('calendar', text(calendar), ''),
+        ('rho0', float(cfg['model']['rho0']), '[kg m-3]'),
+        ('adaptive', logical(cfg['model']['adaptive']), "CBED's sub-steps inside dt"),
+        ('output_file', text(output), ''),
+        ('restart_file', text(restart), 'the final state, written at the end'),
+        ('output_fields', text(*fields), 'any of the 19 output fields'),
+        ('deflate_level', int(o.get('deflate_level', 1)), '0 = no compression'),
+        ('layout', f"{p['layout'][0]}, {p['layout'][1]}", 'blocks along lon, lat'),
+        ('mask_table', text(table), "FMS mask table; '' = every block gets a rank"),
+    ]
+    lines = ['! the settings of cbed_standalone, written by prepare.py; times are seconds',
+             f"! since the run origin {t['start']}, the time origin of the forcing files",
+             '&cbed_nml']
+    for name, value, comment in entries:
+        line = f'  {name:<13} = {value}'
+        if not comment:
+            lines.append(line)
+        elif len(line) <= 48:                     # comment on the same line, aligned
+            lines.append(f'{line:<50}! {comment}')
+        else:                                     # a long value: comment above it
+            lines += [f'  ! {comment}', line]
+    return '\n'.join(lines + ['/']) + '\n'
+
+
+def open_forcing(paths, std):
+    """The forcing datasets, the variables each provides, their calendar and grid."""
+    datasets = [open_normalized(p, std) for p in paths]
+    where = standard.locate_forcing(datasets, std)
+    forcing = [(ds, [n for n in std['forcing'] if where[n] is ds]) for ds in datasets]
+    calendars = {standard.TimeAxis.from_dataset(ds).calendar for ds in datasets}
+    if len(calendars) > 1:
+        raise ValueError(f'the forcing files use different calendars: {calendars}')
+    shapes = {ds[names[0]].transpose('time', 'lat', 'lon').shape[1:]
+              for ds, names in forcing if names}
+    if len(shapes) > 1:
+        raise ValueError(f'the forcing files have different grids: {shapes}')
+    return forcing, calendars.pop(), shapes.pop()
+
+
+def check_time_span(cfg, forcing, t0, nsteps):
+    """Without periodic forcing, every step must lie in the span of every file."""
+    if cfg['time'].get('periodic', False):
+        return
+    dt = float(cfg['time']['dt'])
+    first, last = t0 + 0.5 * dt, t0 + (nsteps - 0.5) * dt
+    for (ds, _), path in zip(forcing, cfg['input']['forcing'], strict=True):
+        axis = standard.TimeAxis.from_dataset(ds)
+        if first < axis.start or last > axis.end:
+            raise ValueError(f'the run is outside the time span of {path}; '
+                             'set periodic = true to repeat the forcing')
+
+
+def write_namelists(cfg, run_dir, parts, forcing_files, output_every, calendar, table):
+    """One namelist per segment, each starting from the restart of the one before."""
+    output = cfg.get('output', {})
+    out_stem = Path(output.get('file', 'cbed_output.nc')).stem
+    res_stem = output.get('restart', 'generic_CBED.res.nc').removesuffix('.res.nc')
+    names, initial = [], 'initial.nc'
+    for k, part in enumerate(parts, start=1):
+        tag = '' if len(parts) == 1 else f'.seg{k:02d}'
+        files = (initial, f'{out_stem}{tag}.nc', f'{res_stem}{tag}.res.nc')
+        name = f'cbed{tag}.nml'
+        (run_dir / name).write_text(namelist(cfg, forcing_files, part, files, output_every,
+                                             calendar, table))
+        names.append(name)
+        initial = files[2]
+    return names
 
 
 def prepare(cfg, run_dir):
@@ -314,64 +376,36 @@ def prepare(cfg, run_dir):
     run_dir = Path(run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    datasets = [open_normalized(p, std) for p in cfg['input']['forcing']]
-    where = standard.locate_forcing(datasets, std)
-    forcing = [(ds, [n for n in std['forcing'] if where[n] is ds]) for ds in datasets]
-    calendars = {standard.TimeAxis.from_dataset(ds).calendar for ds in datasets}
-    if len(calendars) > 1:
-        raise ValueError(f'the forcing files use different calendars: {calendars}')
-    calendar = calendars.pop()
-    shapes = {ds[names[0]].transpose('time', 'lat', 'lon').shape[1:]
-              for ds, names in forcing if names}
-    if len(shapes) > 1:
-        raise ValueError(f'the forcing files have different grids: {shapes}')
-    shape = shapes.pop()
-
+    # read and check everything before writing anything
+    forcing, calendar, shape = open_forcing(cfg['input']['forcing'], std)
     t0, nsteps, output_every = run_steps(cfg, calendar)
-    periodic = bool(cfg['time'].get('periodic', False))
-    dt = float(cfg['time']['dt'])
-    first, last = t0 + 0.5 * dt, t0 + (nsteps - 0.5) * dt
-    for ds, path in zip(datasets, cfg['input']['forcing']):
-        axis = standard.TimeAxis.from_dataset(ds)
-        if not periodic and (first < axis.start or last > axis.end):
-            raise ValueError(f'the run is outside the time span of {path}; '
-                             'set periodic = true to repeat the forcing')
-
+    check_time_span(cfg, forcing, t0, nsteps)
     depth, porosity, run = read_static(cfg['input']['static'], std, shape)
     state, acc = read_restart(cfg['input']['restart'], std, shape)
     missing = missing_columns(run, depth, porosity, state, acc, forcing)
     if missing:
         raise ValueError(f'{len(missing)} columns with missing forcing, static or restart '
                          f'values (lat, lon index): {missing[:20]}')
-    ranks, table = block_layout(cfg, run, run_dir)
     parts = segments(cfg, calendar, t0)
 
+    # write the run directory
+    ranks, table = block_layout(cfg, run, run_dir)
     forcing_files = []
-    for (ds, names), path in zip(forcing, cfg['input']['forcing']):
+    for (ds, names), path in zip(forcing, cfg['input']['forcing'], strict=True):
         if not names:
             continue
         name = Path(path).name
         if name in forcing_files:
             raise ValueError(f'two forcing files are both called {name}')
         write_forcing(ds, names, run_dir / name, t0, run, cfg['time']['start'], calendar,
-                      periodic)
+                      cfg['time'].get('periodic', False))
         forcing_files.append(name)
-    write_static(run_dir / 'static.nc', depth, porosity, run, grid_axes(datasets[0], shape))
+    write_static(run_dir / 'static.nc', depth, porosity, run, grid_axes(forcing[0][0], shape))
     write_initial(run_dir / 'initial.nc', state, acc, run)
-
-    output = cfg.get('output', {})
-    out_stem = Path(output.get('file', 'cbed_output.nc')).stem
-    res_stem = output.get('restart', 'generic_CBED.res.nc').removesuffix('.res.nc')
-    namelists, initial = [], 'initial.nc'
-    for k, part in enumerate(parts, start=1):
-        tag = '' if len(parts) == 1 else f'.seg{k:02d}'
-        files = (initial, f'{out_stem}{tag}.nc', f'{res_stem}{tag}.res.nc')
-        name = f'cbed{tag}.nml'
-        (run_dir / name).write_text(namelist(cfg, forcing_files, part, files, output_every,
-                                             calendar, table))
-        namelists.append(name)
-        initial = files[2]
+    namelists = write_namelists(cfg, run_dir, parts, forcing_files, output_every, calendar,
+                                table)
     (run_dir / 'ranks').write_text(f'{ranks}\n')
+
     print(f'{run_dir}: {int(run.sum())} columns on a {shape[1]} x {shape[0]} grid, '
           f'{nsteps} steps in {len(parts)} segment(s) ({", ".join(namelists)}), '
           f'{ranks} ranks{" (mask table " + table + ")" if table else ""}')

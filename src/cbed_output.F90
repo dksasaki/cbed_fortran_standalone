@@ -20,8 +20,8 @@ module cbed_output
    use cbed_netcdf, only: check
    implicit none
    private
-   public :: NSTATES, NFLUXES, STATE_NAMES, FLUX_NAMES, output_type, create_output, &
-             write_record, close_output, write_restart
+   public :: NSTATES, NFLUXES, STATE_NAMES, FLUX_NAMES, RESTART_NAMES, ACC_NAMES, &
+             output_type, create_output, write_record, close_output, write_restart
 
    integer, parameter :: NSTATES = 9, NFLUXES = 10, NFIELDS = NSTATES + NFLUXES
    real, parameter :: FILL = 1.0e20
@@ -135,7 +135,8 @@ contains
       call check(nf90_def_dim(ncid, 'layer', nk, d_layer), path)
       call check(nf90_def_dim(ncid, 'lat', dom%nlat, d_lat), path)
       call check(nf90_def_dim(ncid, 'lon', dom%nlon, d_lon), path)
-      call def_axis('time', d_time, 'days since '//trim(start_date), 'middle of the averaging block')
+      call def_axis('time', d_time, 'days since '//trim(start_date), &
+                    'middle of the averaging block')
       call check(nf90_put_att(ncid, varid, 'calendar', trim(calendar)), path)
       call def_axis('layer', d_layer, '1', 'CBED layer')
       call def_axis('lat', d_lat, 'degrees_north', 'latitude')
@@ -209,7 +210,8 @@ contains
          if (dom%rank == 0) &
             call check(nf90_put_var(out%ncid, out%varid(v), out%field(:, :, 1:nk), &
                                     start=(/ 1, 1, 1, rec /), &
-                                    count=(/ dom%nlon, dom%nlat, nk, 1 /)), 'write '//STATE_NAMES(v))
+                                    count=(/ dom%nlon, dom%nlat, nk, 1 /)), &
+                       'write '//STATE_NAMES(v))
       enddo
       do v = 1, NFLUXES
          if (out%varid(NSTATES + v) == 0) cycle

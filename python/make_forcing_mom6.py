@@ -42,6 +42,7 @@ TOTALS = {      # generic_COBALT.F90: f*tot_btm = sum of the sinking fluxes of t
     'ffetot_btm': ['ffedet_btm', 'ffedi_btm', 'ffesm_btm', 'ffemd_btm', 'ffelg_btm'],
     'fsitot_btm': ['fsidet_btm', 'fsilg_btm', 'fsimd_btm'],
 }
+BTM_SOURCES = BTM_FIELDS + list(TOTALS) + sum(TOTALS.values(), [])   # read from cobalt_btm
 MOM6_DIMS = {'yh': 'lat', 'xh': 'lon'}
 
 
@@ -106,21 +107,23 @@ def write_standard(variables, source, path, std_specs):
     return path
 
 
-def write_static(grid, porosity, has_data, path, std):
-    """depth and mask from an ocean_static, porosity (lat, lon) given by position.
-    The mask is wet cells where the output has data (has_data, a (yh, xh) array);
-    the wet cells without data are reported."""
+def write_static(grid, porosity, written, path, std):
+    """depth and mask from an ocean_static, and porosity (lat, lon, matched by position).
+
+    The mask is the wet cells that the run wrote (written, a (yh, xh) boolean array);
+    wet cells without data are left out, with a message."""
     porosity = normalize(porosity.to_dataset(name='porosity'), std)['porosity']
     if 'time' in porosity.dims:
         porosity = porosity.isel(time=0, drop=True)
     porosity = porosity.transpose('lat', 'lon').values
     wet = grid['wet'].values == 1
-    dropped = int((wet & ~has_data).sum())
-    if dropped:
-        print(f'mask: {dropped} of {int(wet.sum())} wet cells have no data in the output '
-              f'and are left out (depth {np.nanmin(grid["deptho"].values[wet & ~has_data]):.0f}'
-              f' to {np.nanmax(grid["deptho"].values[wet & ~has_data]):.0f} m)')
-    mask = grid['wet'].copy(data=np.where(wet & has_data, 1.0, 0.0))
+    dropped = wet & ~written
+    if dropped.any():
+        depth = grid['deptho'].values[dropped]
+        print(f'mask: {int(dropped.sum())} of {int(wet.sum())} wet cells have no data in '
+              f'the output and are left out (depth {np.nanmin(depth):.0f} to '
+              f'{np.nanmax(depth):.0f} m)')
+    mask = grid['wet'].copy(data=np.where(wet & written, 1.0, 0.0))
     static = xr.Dataset({'depth': grid['deptho'], 'mask': mask}).rename(MOM6_DIMS)
     if porosity.shape != static['depth'].shape:
         raise ValueError(f'porosity {porosity.shape} and grid {static["depth"].shape} differ')
@@ -133,51 +136,44 @@ def write_static(grid, porosity, has_data, path, std):
     return path
 
 
-def from_history(history_dir, out_dir):
-    """A history folder (one file per stream); returns the paths written."""
+def write_files(out_dir, btm, tracers, temp_source, temp, grid, porosity):
+    """The four standard files from the MOM6 sources found by a layout; returns their paths.
+
+    temp_source is the dataset (and time axis) of the bottom temperature temp."""
     std = load_standard()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    every_part = BTM_FIELDS + list(TOTALS) + sum(TOTALS.values(), [])
-
-    btm = open_files(f'{history_dir}/*.ocean_cobalt_btm.nc', every_part)
-    tracers = open_files(f'{history_dir}/*.ocean_cobalt_tracers_month_z.nc', ['nh4'])
-    daily = open_files(f'{history_dir}/*.ocean_daily.nc', ['temp'])
-    cbed = xr.open_dataset(glob.glob(f'{history_dir}/*.ocean_cbed_day.nc')[0],
-                           decode_times=False)
-    grid = xr.open_dataset(glob.glob(f'{history_dir}/*.ocean_static.nc')[0],
-                           decode_times=False)
     return [
         write_standard(btm_variables(btm), btm, out_dir / 'forcing_btm.nc', std['forcing']),
         write_standard({'nh4_btm': bottom_level(tracers['nh4'], 'z_l')}, tracers,
                        out_dir / 'forcing_nh4.nc', std['forcing']),
-        write_standard({'btm_temp': bottom_level(daily['temp'], 'zl')}, daily,
-                       out_dir / 'forcing_temp.nc', std['forcing']),
-        write_static(grid, cbed['cbed_por'].isel(time=0, cbedlayer_i=0, drop=True),
-                     has_data(btm), out_dir / 'static.nc', std),
+        write_standard({'btm_temp': temp}, temp_source, out_dir / 'forcing_temp.nc',
+                       std['forcing']),
+        write_static(grid, porosity, has_data(btm), out_dir / 'static.nc', std),
     ]
+
+
+def from_history(history_dir, out_dir):
+    """A history folder (one file per stream); returns the paths written."""
+    btm = open_files(f'{history_dir}/*.ocean_cobalt_btm.nc', BTM_SOURCES)
+    tracers = open_files(f'{history_dir}/*.ocean_cobalt_tracers_month_z.nc', ['nh4'])
+    daily = open_files(f'{history_dir}/*.ocean_daily.nc', ['temp'])
+    cbed = open_files(f'{history_dir}/*.ocean_cbed_day.nc', ['cbed_por'])
+    grid = xr.open_dataset(glob.glob(f'{history_dir}/*.ocean_static.nc')[0],
+                           decode_times=False)
+    porosity = cbed['cbed_por'].isel(time=0, cbedlayer_i=0, drop=True)
+    return write_files(out_dir, btm, tracers, daily, bottom_level(daily['temp'], 'zl'),
+                       grid, porosity)
 
 
 def from_raw(raw_dir, year, static_file, porosity_file, out_dir):
     """One year of monthly files (outputs_raw/raw); returns the paths written."""
-    std = load_standard()
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    every_part = BTM_FIELDS + list(TOTALS) + sum(TOTALS.values(), [])
-
-    btm = open_files(f'{raw_dir}/*.cobalt_btm_{year}_??.nc', every_part)
+    btm = open_files(f'{raw_dir}/*.cobalt_btm_{year}_??.nc', BTM_SOURCES)
     tracers = open_files(f'{raw_dir}/*.cobalt_tracers_{year}_??.nc', ['nh4'])
     daily2d = open_files(f'{raw_dir}/*.ocean_daily2d__{year}_??.nc', ['tob'])
     grid = xr.open_dataset(static_file, decode_times=False)
     porosity = xr.open_dataset(porosity_file, decode_times=False)['porosity']
-    return [
-        write_standard(btm_variables(btm), btm, out_dir / 'forcing_btm.nc', std['forcing']),
-        write_standard({'nh4_btm': bottom_level(tracers['nh4'], 'z_l')}, tracers,
-                       out_dir / 'forcing_nh4.nc', std['forcing']),
-        write_standard({'btm_temp': daily2d['tob']}, daily2d,
-                       out_dir / 'forcing_temp.nc', std['forcing']),
-        write_static(grid, porosity, has_data(btm), out_dir / 'static.nc', std),
-    ]
+    return write_files(out_dir, btm, tracers, daily2d, daily2d['tob'], grid, porosity)
 
 
 def main():

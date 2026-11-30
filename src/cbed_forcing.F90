@@ -22,12 +22,18 @@ module cbed_forcing
    private
    public :: NFORCING, FORCING_NAMES, forcing_type, open_forcing, forcing_values, &
              check_span, close_forcing
+   public :: F_FNTOT, F_O2, F_NO3, F_DIC, F_ALK, F_NH4, F_TEMP, F_ARAG, F_CALC, F_SITOT, &
+             F_LITH, F_FETOT, F_PTOT
 
    integer, parameter :: NFORCING = 13
    character(len=16), parameter :: FORCING_NAMES(NFORCING) = (/ character(len=16) :: &
       'fntot_btm', 'btm_o2', 'btm_no3', 'btm_dic', 'btm_alk', 'nh4_btm', 'btm_temp', &
       'fcadet_arag_btm', 'fcadet_calc_btm', 'fsitot_btm', 'flithdet_btm', 'ffetot_btm', &
       'fptot_btm' /)
+   ! the position of each field in FORCING_NAMES (and in the values of forcing_values)
+   integer, parameter :: F_FNTOT = 1, F_O2 = 2, F_NO3 = 3, F_DIC = 4, F_ALK = 5, F_NH4 = 6, &
+                         F_TEMP = 7, F_ARAG = 8, F_CALC = 9, F_SITOT = 10, F_LITH = 11, &
+                         F_FETOT = 12, F_PTOT = 13
 
    type file_type
       character(len=512) :: path = ''
@@ -195,7 +201,8 @@ contains
       integer, allocatable :: ks(:)
 
       period = file%span_end - file%span_start
-      if (period <= 0.0) call fatal(trim(file%path)//': periodic forcing needs span_end > span_start')
+      if (period <= 0.0) &
+         call fatal(trim(file%path)//': periodic forcing needs span_end > span_start')
       n = size(file%times)
       allocate(xs(n), ks(n))
       xs = modulo(file%times, period)

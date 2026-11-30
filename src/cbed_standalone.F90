@@ -19,9 +19,10 @@ program cbed_standalone
    use cbed_domain, only: domain_type, make_domain
    use cbed_netcdf, only: open_input, dim_length, read_axis, read_block, read_block_levels, check
    use cbed_forcing, only: NFORCING, forcing_type, open_forcing, forcing_values, check_span, &
-                           close_forcing
-   use cbed_output, only: NSTATES, NFLUXES, output_type, create_output, write_record, &
-                          close_output, write_restart
+                           close_forcing, F_FNTOT, F_O2, F_NO3, F_DIC, F_ALK, F_NH4, F_TEMP, &
+                           F_ARAG, F_CALC, F_SITOT, F_LITH, F_FETOT, F_PTOT
+   use cbed_output, only: NSTATES, NFLUXES, RESTART_NAMES, ACC_NAMES, output_type, &
+                          create_output, write_record, close_output, write_restart
    use cobalt_types, only: generic_COBALT_type, phytoplankton, NUM_PHYTO
    use time_manager_mod, only: time_type
    use g_tracer_utils, only: g_tracer_type
@@ -153,12 +154,7 @@ program cbed_standalone
    call close_output(out, dom)
    call close_forcing(forcing)
    call get_state(states)
-   acc(:, :, 1) = cbed%cbed_b_o2_acc(1:ni, 1:nj)
-   acc(:, :, 2) = cbed%cbed_b_dic_acc(1:ni, 1:nj)
-   acc(:, :, 3) = cbed%cbed_b_nh4_acc(1:ni, 1:nj)
-   acc(:, :, 4) = cbed%cbed_b_no3_acc(1:ni, 1:nj)
-   acc(:, :, 5) = cbed%cbed_b_alk_org_acc(1:ni, 1:nj)
-   acc(:, :, 6) = cbed%cbed_b_odu_acc(1:ni, 1:nj)
+   call get_acc(acc)
    call write_restart(cfg%restart_file, dom, states, acc)
    write(message, '(a,f0.1,a)') 'cbed_standalone: done in ', MPI_Wtime() - wall0, ' s; wrote '// &
       trim(cfg%output_file)//' and '//trim(cfg%restart_file)
@@ -170,12 +166,14 @@ contains
    ! the COBALT fields of the block that generic_CBED.F90 reads or writes
    subroutine allocate_cobalt()
       integer :: n
-      call alloc2(cob%b_alk); call alloc2(cob%b_dic); call alloc2(cob%b_fed); call alloc2(cob%b_nh4)
-      call alloc2(cob%b_no3); call alloc2(cob%b_o2); call alloc2(cob%b_po4); call alloc2(cob%b_sio4)
-      call alloc2(cob%btm_alk); call alloc2(cob%btm_dic); call alloc2(cob%btm_no3); call alloc2(cob%btm_o2)
-      call alloc2(cob%btm_omega_calc); call alloc2(cob%btm_temp)
-      call alloc2(cob%cased_redis_coef); call alloc2(cob%cased_redis_delz); call alloc2(cob%fcased_burial)
-      call alloc2(cob%fcased_redis); call alloc2(cob%fcased_redis_surfresp); call alloc2(cob%ffe_geotherm)
+      call alloc2(cob%b_alk); call alloc2(cob%b_dic); call alloc2(cob%b_fed)
+      call alloc2(cob%b_nh4); call alloc2(cob%b_no3); call alloc2(cob%b_o2)
+      call alloc2(cob%b_po4); call alloc2(cob%b_sio4)
+      call alloc2(cob%btm_alk); call alloc2(cob%btm_dic); call alloc2(cob%btm_no3)
+      call alloc2(cob%btm_o2); call alloc2(cob%btm_omega_calc); call alloc2(cob%btm_temp)
+      call alloc2(cob%cased_redis_coef); call alloc2(cob%cased_redis_delz)
+      call alloc2(cob%fcased_burial); call alloc2(cob%fcased_redis)
+      call alloc2(cob%fcased_redis_surfresp); call alloc2(cob%ffe_geotherm)
       call alloc2(cob%ffe_sed); call alloc2(cob%ffetot_btm); call alloc2(cob%fn_burial)
       call alloc2(cob%fno3denit_sed); call alloc2(cob%fnoxic_sed); call alloc2(cob%fnso4red_sed)
       call alloc2(cob%fntot_btm); call alloc2(cob%fp_burial); call alloc2(cob%fptot_btm)
@@ -202,46 +200,42 @@ contains
 
    ! initial.nc (generic_CBED.res.nc layout) -> CBED's state and the acc fluxes
    subroutine read_initial_state()
-      real :: s(ni, nj, nk_cbed), a(ni, nj)
-      integer :: nc
+      real :: s(ni, nj, nk_cbed, NSTATES), a(ni, nj, 6)
+      integer :: nc, v
       nc = open_input(cfg%initial_file)
       if (dim_length(nc, 'lev', cfg%initial_file) /= nk_cbed) &
          call fatal(trim(cfg%initial_file)//': lev must have the CBED layers')
-      call read_block_levels(nc, 'cbed_om1', cfg%initial_file, dom, nk_cbed, s); cbed%f_om1(1:ni, 1:nj, :) = s
-      call read_block_levels(nc, 'cbed_om2', cfg%initial_file, dom, nk_cbed, s); cbed%f_om2(1:ni, 1:nj, :) = s
-      call read_block_levels(nc, 'cbed_om3', cfg%initial_file, dom, nk_cbed, s); cbed%f_om3(1:ni, 1:nj, :) = s
-      call read_block_levels(nc, 'cbed_o2', cfg%initial_file, dom, nk_cbed, s);  cbed%f_o2(1:ni, 1:nj, :) = s
-      call read_block_levels(nc, 'cbed_nh4', cfg%initial_file, dom, nk_cbed, s); cbed%f_nh4(1:ni, 1:nj, :) = s
-      call read_block_levels(nc, 'cbed_no3', cfg%initial_file, dom, nk_cbed, s); cbed%f_no3(1:ni, 1:nj, :) = s
-      call read_block_levels(nc, 'cbed_odu', cfg%initial_file, dom, nk_cbed, s); cbed%f_odu(1:ni, 1:nj, :) = s
-      call read_block_levels(nc, 'cbed_dic', cfg%initial_file, dom, nk_cbed, s); cbed%f_dic(1:ni, 1:nj, :) = s
-      call read_block_levels(nc, 'cbed_talk', cfg%initial_file, dom, nk_cbed, s); cbed%f_talk(1:ni, 1:nj, :) = s
-      call read_block(nc, 'cbed_b_o2_acc', cfg%initial_file, dom, a);      cbed%cbed_b_o2_acc(1:ni, 1:nj) = a
-      call read_block(nc, 'cbed_b_dic_acc', cfg%initial_file, dom, a);     cbed%cbed_b_dic_acc(1:ni, 1:nj) = a
-      call read_block(nc, 'cbed_b_nh4_acc', cfg%initial_file, dom, a);     cbed%cbed_b_nh4_acc(1:ni, 1:nj) = a
-      call read_block(nc, 'cbed_b_no3_acc', cfg%initial_file, dom, a);     cbed%cbed_b_no3_acc(1:ni, 1:nj) = a
-      call read_block(nc, 'cbed_b_alk_org_acc', cfg%initial_file, dom, a); cbed%cbed_b_alk_org_acc(1:ni, 1:nj) = a
-      call read_block(nc, 'cbed_b_odu_acc', cfg%initial_file, dom, a);     cbed%cbed_b_odu_acc(1:ni, 1:nj) = a
+      do v = 1, NSTATES
+         call read_block_levels(nc, trim(RESTART_NAMES(v)), cfg%initial_file, dom, nk_cbed, &
+                                s(:, :, :, v))
+      enddo
+      do v = 1, 6
+         call read_block(nc, trim(ACC_NAMES(v)), cfg%initial_file, dom, a(:, :, v))
+      enddo
       call check(nf90_close(nc), cfg%initial_file)
+      call put_state(s)
+      call put_acc(a)
    end subroutine read_initial_state
 
-   ! the COBALT bottom fields of this step (as cbed_fortran_py/src/cbed_column.F90)
+   ! the COBALT bottom fields of this step, from the interpolated forcing
    subroutine set_bottom_fields()
-      cob%fntot_btm = forc(:, :, 1)
-      cob%btm_o2 = forc(:, :, 2);  cob%f_o2(:, :, 1) = forc(:, :, 2)
-      cob%btm_no3 = forc(:, :, 3)
-      cob%btm_dic = forc(:, :, 4)
-      cob%btm_alk = forc(:, :, 5)
-      cob%f_nh4(:, :, 1) = forc(:, :, 6)
-      cob%btm_temp = forc(:, :, 7)
-      cob%f_cadet_arag_btf(:, :, 1) = forc(:, :, 8)
-      cob%f_cadet_calc_btf(:, :, 1) = forc(:, :, 9)
-      cob%fsitot_btm = forc(:, :, 10)
-      cob%f_lithdet_btf(:, :, 1) = forc(:, :, 11)
-      cob%ffetot_btm = forc(:, :, 12)
-      cob%fptot_btm = forc(:, :, 13)
+      cob%fntot_btm = forc(:, :, F_FNTOT)
+      cob%btm_o2 = forc(:, :, F_O2)
+      cob%f_o2(:, :, 1) = forc(:, :, F_O2)
+      cob%btm_no3 = forc(:, :, F_NO3)
+      cob%btm_dic = forc(:, :, F_DIC)
+      cob%btm_alk = forc(:, :, F_ALK)
+      cob%f_nh4(:, :, 1) = forc(:, :, F_NH4)
+      cob%btm_temp = forc(:, :, F_TEMP)
+      cob%f_cadet_arag_btf(:, :, 1) = forc(:, :, F_ARAG)
+      cob%f_cadet_calc_btf(:, :, 1) = forc(:, :, F_CALC)
+      cob%fsitot_btm = forc(:, :, F_SITOT)
+      cob%f_lithdet_btf(:, :, 1) = forc(:, :, F_LITH)
+      cob%ffetot_btm = forc(:, :, F_FETOT)
+      cob%fptot_btm = forc(:, :, F_PTOT)
    end subroutine set_bottom_fields
 
+   ! CBED's state <-> s(ni, nj, nk_cbed, NSTATES), in the order of RESTART_NAMES
    subroutine get_state(s)
       real, intent(out) :: s(ni, nj, nk_cbed, NSTATES)
       s(:, :, :, 1) = cbed%f_om1(1:ni, 1:nj, :); s(:, :, :, 2) = cbed%f_om2(1:ni, 1:nj, :)
@@ -251,7 +245,33 @@ contains
       s(:, :, :, 9) = cbed%f_talk(1:ni, 1:nj, :)
    end subroutine get_state
 
-   ! the fluxes as diagnosed during the step (as cbed_column.F90)
+   subroutine put_state(s)
+      real, intent(in) :: s(ni, nj, nk_cbed, NSTATES)
+      cbed%f_om1(1:ni, 1:nj, :) = s(:, :, :, 1); cbed%f_om2(1:ni, 1:nj, :) = s(:, :, :, 2)
+      cbed%f_om3(1:ni, 1:nj, :) = s(:, :, :, 3); cbed%f_o2(1:ni, 1:nj, :) = s(:, :, :, 4)
+      cbed%f_nh4(1:ni, 1:nj, :) = s(:, :, :, 5); cbed%f_no3(1:ni, 1:nj, :) = s(:, :, :, 6)
+      cbed%f_odu(1:ni, 1:nj, :) = s(:, :, :, 7); cbed%f_dic(1:ni, 1:nj, :) = s(:, :, :, 8)
+      cbed%f_talk(1:ni, 1:nj, :) = s(:, :, :, 9)
+   end subroutine put_state
+
+   ! the fluxes CBED passes to COBALT on the next step <-> a(ni, nj, 6), order of ACC_NAMES
+   subroutine get_acc(a)
+      real, intent(out) :: a(ni, nj, 6)
+      a(:, :, 1) = cbed%cbed_b_o2_acc(1:ni, 1:nj);  a(:, :, 2) = cbed%cbed_b_dic_acc(1:ni, 1:nj)
+      a(:, :, 3) = cbed%cbed_b_nh4_acc(1:ni, 1:nj); a(:, :, 4) = cbed%cbed_b_no3_acc(1:ni, 1:nj)
+      a(:, :, 5) = cbed%cbed_b_alk_org_acc(1:ni, 1:nj)
+      a(:, :, 6) = cbed%cbed_b_odu_acc(1:ni, 1:nj)
+   end subroutine get_acc
+
+   subroutine put_acc(a)
+      real, intent(in) :: a(ni, nj, 6)
+      cbed%cbed_b_o2_acc(1:ni, 1:nj) = a(:, :, 1);  cbed%cbed_b_dic_acc(1:ni, 1:nj) = a(:, :, 2)
+      cbed%cbed_b_nh4_acc(1:ni, 1:nj) = a(:, :, 3); cbed%cbed_b_no3_acc(1:ni, 1:nj) = a(:, :, 4)
+      cbed%cbed_b_alk_org_acc(1:ni, 1:nj) = a(:, :, 5)
+      cbed%cbed_b_odu_acc(1:ni, 1:nj) = a(:, :, 6)
+   end subroutine put_acc
+
+   ! the fluxes as CBED diagnosed them during the step
    subroutine get_fluxes(f)
       real, intent(out) :: f(ni, nj, NFLUXES)
       integer :: i, j

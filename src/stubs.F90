@@ -152,7 +152,8 @@ module diag_manager_mod
       module procedure sd_2d, sd_3d
    end interface
 contains
-   integer function register_diag_field(module_name, field_name, axes, init_time, long_name, units, missing_value)
+   integer function register_diag_field(module_name, field_name, axes, init_time, long_name, &
+                                        units, missing_value)
       character(len=*), intent(in) :: module_name, field_name
       integer, dimension(:), intent(in) :: axes
       type(time_type), intent(in) :: init_time
@@ -246,13 +247,18 @@ module cobalt_types
       real :: phi_deepresp_cased = 0.0, phi_surfresp_cased = 0.0, scale_burial = 1.0, wsink = 0.0
       real :: z_burial = 1.0, z_denit = 1.0, z_sed = 1.0, burial_frac = 0.0
       real, dimension(:,:), allocatable :: b_alk, b_dic, b_fed, b_nh4, b_no3, b_o2, b_po4, b_sio4
-      real, dimension(:,:), allocatable :: btm_alk, btm_dic, btm_no3, btm_o2, btm_omega_calc, btm_temp
-      real, dimension(:,:), allocatable :: cased_redis_coef, cased_redis_delz, fcased_burial, fcased_redis
+      real, dimension(:,:), allocatable :: btm_alk, btm_dic, btm_no3, btm_o2, btm_omega_calc, &
+                                           btm_temp
+      real, dimension(:,:), allocatable :: cased_redis_coef, cased_redis_delz, fcased_burial, &
+                                           fcased_redis
       real, dimension(:,:), allocatable :: fcased_redis_surfresp, ffe_geotherm, ffe_sed, ffetot_btm
-      real, dimension(:,:), allocatable :: fn_burial, fno3denit_sed, fnoxic_sed, fnso4red_sed, fntot_btm
+      real, dimension(:,:), allocatable :: fn_burial, fno3denit_sed, fnoxic_sed, fnso4red_sed, &
+                                           fntot_btm
       real, dimension(:,:), allocatable :: fp_burial, fptot_btm, frac_burial, fsitot_btm
       real, dimension(:,:), allocatable :: n_det_override, rho_dzt_bot
-      real, dimension(:,:,:), allocatable :: f_cadet_arag_btf, f_cadet_calc_btf, f_cased, f_lithdet_btf
-      real, dimension(:,:,:), allocatable :: f_ndet, f_ndet_btf, f_nh4, f_o2, jfe_coast, omega_calc, zt
+      real, dimension(:,:,:), allocatable :: f_cadet_arag_btf, f_cadet_calc_btf, f_cased, &
+                                             f_lithdet_btf
+      real, dimension(:,:,:), allocatable :: f_ndet, f_ndet_btf, f_nh4, f_o2, jfe_coast, &
+                                             omega_calc, zt
    end type generic_COBALT_type
 end module cobalt_types

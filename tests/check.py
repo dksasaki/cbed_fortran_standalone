@@ -1,7 +1,8 @@
 """
 check.py - checks of the synthetic runs made by run_tests.sh.
 
-    python tests/check.py RUNS_DIR  (RUNS_DIR/point, grid4x4, grid4x4_land, point_segments)
+    python tests/check.py RUNS_DIR  (tests/runs/<toolchain>: point, grid4x4, grid4x4_land,
+                                     point_segments)
 
     1. decomposition: every column of grid4x4 (4 ranks) equals point (1 rank), bitwise
     2. mask table: in grid4x4_land (a land block masked by the automatic FMS mask
@@ -72,8 +73,9 @@ def check_land_block(runs):
                           for v in FIELDS)
                 ok &= all(same(rg[v].values[..., j, i], rp[v].values[..., 0, 0])
                           for v in restart_vars)
-    table = (runs / 'grid4x4_land').glob('mask_table.*')
-    return ok, f'{int((~land).sum())} sea columns = point, {int(land.sum())} land cells fill; {next(table).name}'
+    table = next((runs / 'grid4x4_land').glob('mask_table.*')).name
+    return ok, (f'{int((~land).sum())} sea columns = point, '
+                f'{int(land.sum())} land cells fill; {table}')
 
 
 def check_segments(runs):
@@ -134,11 +136,14 @@ def seasonal_cycle(runs):
 
 
 def main():
-    runs = Path(sys.argv[1] if len(sys.argv) > 1 else 'tests/runs')
+    runs = Path(sys.argv[1] if len(sys.argv) > 1 else 'tests/runs/intel')
     passed = True
-    for label, check in (('1. decomposition: grid4x4 (4 ranks) = point (1 rank)', check_decomposition),
-                         ('2. mask table: grid4x4_land (3 ranks)', check_land_block),
-                         ('3. segments: two 1-year segments = one 2-year run', check_segments)):
+    bitwise_checks = (
+        ('1. decomposition: grid4x4 (4 ranks) = point (1 rank)', check_decomposition),
+        ('2. mask table: grid4x4_land (3 ranks)', check_land_block),
+        ('3. segments: two 1-year segments = one 2-year run', check_segments),
+    )
+    for label, check in bitwise_checks:
         ok, what = check(runs)
         passed &= ok
         print(f'{label:55s} {"ok" if ok else "FAILED"}  (bitwise, {what})')

@@ -1,14 +1,15 @@
 """
-standard.py - the input standard (standard.toml) and the time interpolation.
+standard.py - the input standard (standard.toml): dimension names, variables, units,
+and the time axes of the forcing files.
 
     std = load_standard()
     ds = normalize(xr.open_dataset(path, decode_times=False), std)   # xh -> lon, ...
     where = locate_forcing([ds1, ds2], std)                           # variable -> dataset
-    axis = TimeAxis.from_dataset(ds)                                  # seconds, calendar
-    values = axis.interpolate(ds['btm_o2'].values[:, j, i], steps, periodic=False)
+    axis = TimeAxis.from_dataset(ds)                                  # seconds, span
 
 Times are handled as float seconds since REFERENCE on the forcing's own calendar
-(cftime), so any CF calendar works ("julian", "noleap", "360_day", ...).
+(cftime), so any CF calendar works ("julian", "noleap", "360_day", ...). The time
+interpolation itself is done by the Fortran program (src/cbed_forcing.F90).
 """
 import tomllib
 from dataclasses import dataclass
@@ -108,6 +109,7 @@ class TimeAxis:
 
     @classmethod
     def from_dataset(cls, ds):
+        """The time axis of a (normalized) dataset, from its units, calendar and bounds."""
         time = ds['time']
         units, calendar = time.attrs['units'], time.attrs.get('calendar', 'standard')
         times = to_seconds(cftime.num2date(time.values, units, calendar), calendar)
@@ -119,16 +121,3 @@ class TimeAxis:
         else:
             start, end = float(times[0]), float(times[-1])
         return cls(times, start, end, calendar.lower())
-
-    def interpolate(self, values, steps, periodic=False):
-        """
-        Linear interpolation of the samples to the step times. Between a span edge and
-        the nearest sample the value is held. With periodic=True the covered span is
-        repeated (a climatology), so the run may extend beyond it.
-        """
-        if periodic:
-            return np.interp(steps, self.times, values, period=self.end - self.start)
-        if steps[0] < self.start or steps[-1] > self.end:
-            raise ValueError('the run is outside the time span of the forcing; '
-                             'set periodic = true to repeat the forcing')
-        return np.interp(steps, self.times, values)

@@ -1,16 +1,16 @@
 # cbed_standalone — the MOM6 sediment model on a grid, offline
 
 `cbed_standalone` runs the sediment module of MOM6-COBALT, `generic_CBED.F90`,
-without the ocean model. It compiles the model's own source file **unchanged**,
-with the compiler, MPI and netCDF the model was built with, and drives it with
-bottom-water fields saved from a MOM6 run. Python prepares the inputs: it maps
-the files to one standard, checks every value the model will use, and writes a
-run directory with a Fortran namelist. The Fortran program splits the grid into
-blocks as MOM6 does (same layout rule, FMS mask tables), interpolates the forcing
-in time to every step, and writes time means and a MOM6-compatible restart. Long
-runs are split into segments that chain through the restart, one SLURM job each.
-It reproduces the Python column runner `cbed_fortran_py` (section 10), itself
-checked against MOM6, to within 1e-14.
+on a grid without the ocean model, forced by bottom-water fields. It compiles the
+model's own source file, never modified, with the model's Intel toolchain or
+with gfortran, and splits the grid into blocks as MOM6 does (MPI, FMS mask
+tables). It writes time means and a restart that MOM6 can read.
+
+Python prepares the inputs: it maps the files to one standard, checks every
+value the model will use, and writes a run directory with a namelist. A
+synthetic test (section 3) runs in two minutes without any model output; on
+NEUS25 the program reproduces the Python column runner `cbed_fortran_py`, itself
+checked against MOM6, to within 1e-14 (section 10).
 
 **Acknowledgements.** CBED is the work of Subhadeep Rakshit, Jessica Luo and
 Charlie Stock; this program runs their model. Please cite
@@ -40,9 +40,9 @@ published version instead.
 cbed_standalone_fortran/
 ├── README.md
 ├── .gitignore                build products, the pixi environment, data, logs
-├── pixi.toml                 the Python environment (pixi install; pixi shell)
-├── build.sh                  builds bin/cbed_standalone with the model's toolchain
-├── mpi.env                   compilers, OpenMPI, netCDF of the model; MPI transport (section 9)
+├── pixi.toml                 environments: default (Python), gnu (gfortran, OpenMPI, netCDF)
+├── build.sh                  builds the program: ./build.sh [intel|gnu] (section 2)
+├── mpi.env                   the model's Intel compilers, OpenMPI, netCDF (section 9)
 ├── run.sbatch                one SLURM job: one namelist of a run directory
 ├── submit.sh                 submits a run directory; segments chain (section 6)
 ├── run.example.toml          1D NEUS25 from MOM6 output, 2018, 4 ranks (optional)
@@ -66,81 +66,86 @@ cbed_standalone_fortran/
 │   ├── standard.toml             the input standard: dimension names, variables, units
 │   ├── standard.py               reads the standard; time axes
 │   └── make_forcing_mom6.py      MOM6 output → standard files
-├── bin/                      the program, and the record of how it was built
+├── bin/                      cbed_standalone (Intel), cbed_standalone_gnu, and how each was built
+├── build/                    intel/, gnu/: objects and the build copy of generic_CBED.F90
 ├── forcing/                  standard files (made by make_forcing_mom6.py)
 └── runs/                     run directories (made by prepare.py)
 ```
 
 The CBED source is `generic_CBED.F90` of the MOM6 build
-`202607_CBED1.0_betav4_sinksource` (md5 `1f5bfff3…`). `build.sh` compiles a copy
-with two mechanical changes, kept in `build/generic_CBED.diff`: the module is
-made public, so the program can reach the state `cbed`, and the three-letter
-dimension names in its restart routines are padded to equal length. Source, md5,
-compiler and flags are recorded in `bin/cbed_standalone.source.txt`.
+`202607_CBED1.0_betav4_sinksource` (md5 `1f5bfff3…`); `CBED_SRC` selects another.
+The file itself is never modified. `build.sh` compiles a copy with two
+mechanical changes, kept in `build/<toolchain>/generic_CBED.diff`: the module is
+made public, so the program can reach the state `cbed`, and the dimension names
+`"x","y","lev"` in its restart routines are padded to equal length, as standard
+Fortran (gfortran) requires. Source, md5, compiler and flags are recorded next to
+each binary (`bin/*.source.txt`).
 
 ## 2. Building and running
 
-The Fortran side uses the model's own environment
-(`builds/explorer/intel.env`, through `mpi.env`); the Python side uses the pixi
-environment defined in this directory (`pixi.toml`). Install it once with
-`pixi install`; `pixi shell` then opens a shell in it, where the scripts run
-directly with `python`.
+### Building
 
-> [!warning] The build is machine-dependent
-> Only the Python side is portable (pixi). The Fortran build is set up for
-> Explorer, with the toolchain that built the MOM6 executable: `build.sh` and
-> `mpi.env` hard-code the path of the model build (`MODEL=...`), its
-> `intel.env` (Intel compiler modules, and the OpenMPI, netCDF and HDF5
-> installed under `.../20250720_trying_archi/libraries`), and the REPRO flags of
-> its `intel.mk`. `run.sbatch` names Explorer's partition and Intel node types.
-> On another machine, or with another MOM6 build, point `MODEL` to that build,
-> and replace `mpi.env` by its environment (compiler, MPI wrapper `mpifort`,
-> `nf-config`) and the flags in `build.sh` by those of its makefile, so that
-> CBED is compiled as in the model. The model's AMD build (`amd.env`,
-> `amd.mk`), for instance, uses GNU compilers with `-march=znver2`. The
-> SLURM directives of `run.sbatch` must match the new cluster.
+Two toolchains, chosen with the argument of `build.sh`:
+
+| toolchain | command | binary | where it runs |
+|---|---|---|---|
+| `intel` (default) | `./build.sh` | `bin/cbed_standalone` | Explorer's Intel nodes, with the model's own Intel ifx, OpenMPI and netCDF and the REPRO flags of its `intel.mk` (`mpi.env`) |
+| `gnu` | `pixi run -e gnu ./build.sh gnu` | `bin/cbed_standalone_gnu` | any x86-64 machine: gfortran, OpenMPI and netCDF-Fortran from conda-forge (`pixi install -e gnu`), with the GNU flags of the model's `amd.mk` (REPRO, without `-march`) |
+
+The Intel build is the one that matches the MOM6 executable; the GNU build makes
+the program portable. Both compile the same sources.
+
+> [!warning] The Intel build is machine-dependent
+> `build.sh` and `mpi.env` hard-code the path of the model build (`MODEL=...`),
+> its `intel.env` (Intel compiler modules, and OpenMPI, netCDF and HDF5 under
+> `.../20250720_trying_archi/libraries`) and the flags of its `intel.mk`;
+> `run.sbatch` names Explorer's partition and Intel node types. On another
+> machine, use the GNU build, or point `MODEL` and `mpi.env` to that machine's
+> model build; the SLURM directives of `run.sbatch` must match the cluster.
 
 | library | version | used for |
 |---|---|---|
-| Intel `ifx` | 2025.0.4 | compiler, with the REPRO flags of the model's `intel.mk` |
-| OpenMPI | 5.0.5 | MPI |
-| netCDF-Fortran, netCDF-C, HDF5 | 4.6.1, 4.9.2, 1.14.3 | input and output |
-| `python` | 3.12 | `prepare.py`, `make_forcing_mom6.py` (pixi) |
-| `numpy`, `xarray`, `dask`, `netcdf4`, `cftime` | 2.5, 2026.9, 2026.11, 1.7, 1.6 | reading and checking inputs, calendars (pixi) |
-| `nco` | 5.4 | `ncdump`, `ncks` to look at the files (pixi) |
+| Intel `ifx`; OpenMPI; netCDF-Fortran, netCDF-C, HDF5 | 2025.0.4; 5.0.5; 4.6.1, 4.9.2, 1.14.3 | the Intel build (the model's) |
+| gfortran; OpenMPI; netCDF-Fortran | conda-forge, 5.0.11, 4.6.4 | the GNU build (pixi, environment `gnu`) |
+| `python` | 3.12 | `prepare.py`, `make_forcing_mom6.py`, the test (pixi, default environment) |
+| `numpy`, `xarray`, `dask`, `netcdf4`, `cftime` | 2.5, 2026.9, 2026.11, 1.7, 1.6 | reading and checking inputs, calendars |
+| `nco` | 5.4 | `ncdump`, `ncks` to look at the files |
+
+### Running
 
 ```bash
 cd cbed_standalone_fortran
-./build.sh                    # bin/cbed_standalone (the model's toolchain, not pixi)
+./build.sh                    # once (or the GNU build, above)
 pixi install                  # once: the Python environment in .pixi/
 pixi shell                    # a shell in that environment
-python python/make_forcing_mom6.py raw RAW_DIR YEAR STATIC POROSITY forcing/CASE   # standard files (section 7)
+python python/make_forcing_mom6.py raw RAW_DIR YEAR STATIC POROSITY forcing/CASE   # from MOM6 output (section 7)
 python python/prepare.py CASE.toml runs/CASE                       # check, write the run directory
 exit                          # leave the pixi shell before submitting
-./submit.sh runs/CASE         # SLURM, segments chained
+./submit.sh runs/CASE         # SLURM, segments chained (section 6)
 ```
 
 Paths on the command line are relative to the current directory; paths inside
-a `.toml` are relative to the `.toml`. Leave the pixi shell before `submit.sh`:
-SLURM jobs inherit the environment they are submitted from, and the pixi
-`PATH` could put conda's netCDF or MPI tools ahead of the model's. Without
-opening a shell, `pixi run python python/prepare.py ...` runs a single command
-in the environment.
+a `.toml` are relative to the `.toml`. `pixi run python python/prepare.py ...`
+runs a single command without opening a shell. Leave the pixi shell before
+`submit.sh`: SLURM jobs inherit the environment they are submitted from, and the
+pixi `PATH` could put conda's netCDF or MPI tools ahead of the model's.
 
-`run.sbatch` uses partition `sharing` (1 h limit), one node, and Intel
-nodes only (`--constraint=cascadelake|sapphirerapids`, section 9); the log is
-`cbed_sa.<jobid>.out` in `cbed_standalone_fortran/`.
+`submit.sh` and `run.sbatch` run the Intel build on partition `sharing` (1 h
+limit), one node, Intel nodes only (`--constraint=cascadelake|sapphirerapids`);
+the log is `cbed_sa.<jobid>.out` in `cbed_standalone_fortran/`.
 
-Measured on 2026-11-30:
+### Cost
+
+Measured on 2026-11-30, Intel build:
 
 | case | ranks | cost |
 |---|---|---|
-| 1D NEUS25, 16 columns, Δt = 900 s | 1 | 1.9 s per column-year (30 days in 2.5 s, idle node) |
-| regional NEUS25, 105 207 columns, Δt = 1200 s | 56 | 18 s (January) to 85 s (July) per simulated day, with the earlier parallel output; see section 6 |
 | synthetic test (section 3): a point, 2 years | 1 | 8 s; the whole test about 2 minutes |
+| 1D NEUS25, 16 columns, Δt = 900 s | 1 | 1.9 s per column-year (idle node) |
+| regional NEUS25, 105 207 columns, Δt = 1200 s | 56 | 18 s (January) to 85 s (July) per simulated day (section 6) |
 
-The regional run used about 4 GB of memory in total (SLURM `MaxRSS`), and writes
-about 4.1 GB of output per month with all 19 fields.
+The regional run used about 4 GB of memory in total and writes about 4.1 GB of
+output per month with all 19 fields.
 
 ## 3. The synthetic test
 
@@ -153,7 +158,8 @@ then prepares four runs, runs them on the current node and checks them.
 ```bash
 cd cbed_standalone_fortran
 ./build.sh              # once (section 2)
-tests/run_tests.sh      # about 2 minutes; writes tests/synthetic and tests/runs
+tests/run_tests.sh      # about 2 minutes; writes tests/synthetic and tests/runs/intel
+tests/run_tests.sh gnu  # the same with the GNU build (bin/cbed_standalone_gnu)
 ```
 
 **The inputs** are typical of the NEUS25 shelf at 156 m (the 1D NEUS25 run of
@@ -257,10 +263,11 @@ Writes standard files from MOM6 output (section 7):
 | `history` | `HISTORY_DIR OUT_DIR` | a 1D history folder: `ocean_cobalt_btm`, `ocean_cobalt_tracers_month_z`, `ocean_daily`, `ocean_static`, `ocean_cbed_day` |
 | `raw` | `RAW_DIR YEAR STATIC POROSITY OUT_DIR` | one year of monthly files `*.cobalt_btm_YYYY_MM.nc`, `*.cobalt_tracers_YYYY_MM.nc`, `*.ocean_daily2d__YYYY_MM.nc`; an `ocean_static.nc`; the `data_override` porosity file |
 
-### `build.sh`, `submit.sh RUN_DIR [sbatch options]`, `run.sbatch RUN_DIR [NAMELIST]`
-`build.sh` compiles the program (section 1). `submit.sh` submits the first
-namelist of a run directory with `RUN_DIR/ranks` ranks; `run.sbatch` runs one
-namelist and, if it ends well, submits the next segment (section 6).
+### `build.sh [intel|gnu]`, `submit.sh RUN_DIR [sbatch options]`, `run.sbatch RUN_DIR [NAMELIST]`
+`build.sh` compiles the program with one toolchain (section 2). `submit.sh`
+submits the first namelist of a run directory with `RUN_DIR/ranks` ranks;
+`run.sbatch` runs one namelist and, if it ends well, submits the next segment
+(section 6).
 
 ## 5. Time: forcing and output means
 
@@ -397,7 +404,9 @@ remaining segments can be rewritten at any point of a chain.
 | **column properties** | `depth`, `porosity`, `mask` | no | the static file, `[input] static` |
 | **initial state** | `cbed_om1 … cbed_talk`, `cbed_b_*_acc` | no | a restart, `[input] restart` |
 
-**The standard** (`python/standard.toml`). Dimensions are renamed to standard
+### Dimension names
+
+`python/standard.toml` defines the standard. Dimensions are renamed to standard
 names; a file with two names for one dimension (e.g. `lat` and `yh`) is refused.
 
 | standard | accepted names |
@@ -407,34 +416,61 @@ names; a file with two names for one dimension (e.g. `lat` and `yh`) is refused.
 | `lon` | `lon`, `longitude`, `xh`, `x`, `nlon`, `ni` |
 | `layer` | `layer`, `lev`, `cbedlayer`, `l` |
 
-Variable names are not mapped. The forcing variables must have these names and
-`units` attributes, on `(time, lat, lon)`; each must be in exactly one file, and
-files may have different time axes:
+### Required fields
 
-| variable | units | | variable | units |
+Every field the program reads, what CBED does with it, and where it comes from in
+MOM6 output. Names, dimensions and the `units` attribute must be as below:
+`prepare.py` refuses other names or units, but converts nothing, so values must
+already be in these units. "CBED" refers to `generic_CBED.F90`, which converts
+them itself (`ρ0` = `rho0`, C:N = 106/16).
+
+**Forcing files** (`[input] forcing`): any number of files, any names; each
+variable in exactly one file, on `(time, lat, lon)`; the files may have different
+time axes (e.g. daily fluxes, monthly NH4, hourly temperature).
+
+| variable | units | in CBED | conversion in CBED | from MOM6 output (`make_forcing_mom6.py`) |
 |---|---|---|---|---|
-| `fntot_btm` | mol m-2 s-1 | | `fcadet_arag_btm` | mol m-2 s-1 |
-| `btm_o2` | mol kg-1 | | `fcadet_calc_btm` | mol m-2 s-1 |
-| `btm_no3` | mol kg-1 | | `fsitot_btm` | mol m-2 s-1 |
-| `btm_dic` | mol kg-1 | | `flithdet_btm` | g m-2 s-1 |
-| `btm_alk` | eq kg-1 | | `ffetot_btm` | mol m-2 s-1 |
-| `nh4_btm` | mol kg-1 | | `fptot_btm` | mol m-2 s-1 |
-| `btm_temp` | degC | | | |
+| `fntot_btm` | mol m-2 s-1 (N) | organic rain into OM1–3; also the bioturbation rate and part of `w` | × C:N, split into OM1–3 by `depth` | `cobalt_btm`: `fntot_btm`, or the sum `fndet + fndi + fnsm + fnmd + fnlg` (all `_btm`) |
+| `btm_o2` | mol kg-1 | O2 at the sediment surface; its negative part is the ODU there | × ρ0 → mol m-3 | `cobalt_btm`: `btm_o2` |
+| `btm_no3` | mol kg-1 | NO3 at the sediment surface | × ρ0 | `cobalt_btm`: `btm_no3` |
+| `btm_dic` | mol kg-1 | DIC at the sediment surface | × ρ0 | `cobalt_btm`: `btm_dic` |
+| `btm_alk` | eq kg-1 | alkalinity at the sediment surface | × ρ0 | `cobalt_btm`: `btm_alk` |
+| `nh4_btm` | mol kg-1 | NH4 at the sediment surface | × ρ0 | `cobalt_tracers`: `nh4` at the deepest wet level |
+| `btm_temp` | degC | rates (factor Q10^((T − 4)/10)) and diffusion coefficients | none | `ocean_daily2d`: `tob` (`raw`), or `ocean_daily`: `temp` at the deepest wet level (`history`) |
+| `fcadet_arag_btm` | mol m-2 s-1 | burial velocity `w` | × 100 g mol-1 / 2.71 g cm-3 | `cobalt_btm`: `fcadet_arag_btm` |
+| `fcadet_calc_btm` | mol m-2 s-1 | `w` | × 100 / 2.94 | `cobalt_btm`: `fcadet_calc_btm` |
+| `fsitot_btm` | mol m-2 s-1 | `w` | × 60 / 2.65 | `cobalt_btm`: `fsidet + fsilg + fsimd` (all `_btm`) |
+| `flithdet_btm` | g m-2 s-1 | `w` | / 2.65 | `cobalt_btm`: `flithdet_btm` |
+| `ffetot_btm` | mol m-2 s-1 | `w` | × 160 / 5.24 | `cobalt_btm`: `ffetot_btm`, or `ffedet + ffedi + ffesm + ffemd + ffelg` |
+| `fptot_btm` | mol m-2 s-1 | `w` | × 120 / 2.3 | `cobalt_btm`: `fptot_btm`, or `fpdet + fpdi + fpsm + fpmd + fplg` |
 
-`time` needs `units` and `calendar`. In the static file, `depth` [m] sets CBED's
-split of the organic rain into OM1–3, `porosity` [1] is the field MOM6 reads with
-`data_override`, and `mask` (optional) marks the columns to run (else
-depth > 0).
+The burial velocity is the volume of solids arriving per area and time, divided
+by the solid volume fraction: each solid flux times its molar mass over its grain
+density, plus the organic matter (`fntot_btm` × C:N × 22.4 / 0.9).
 
-**From MOM6 output** (optional, `make_forcing_mom6.py`). Totals that a run does not write
-are summed from the pool fluxes as `generic_COBALT.F90` defines them:
-`fntot_btm` = `fndet + fndi + fnsm + fnmd + fnlg` (all `_btm`), and the same for
-P and Fe; `fsitot_btm` = `fsidet + fsilg + fsimd`. NH4 is taken at the deepest
-wet level of the tracers; temperature from `tob` (`raw`) or the deepest wet
-level of `temp` (`history`). Wet cells the run never wrote are left out of the
-mask, with a message (339 cells, 5–9 m deep, in NEUS25).
+**Static file** (`[input] static`), on `(lat, lon)`:
 
-**Rules** (checked by `prepare.py` before any job runs):
+| variable | units | in CBED | from MOM6 output |
+|---|---|---|---|
+| `depth` | m | split of the rain: f_OM1 = min(0.80, 0.65 (100/depth)^0.5), f_OM3 = max(0.03, 0.04 (100/depth)^-0.3), f_OM2 = 1 − f_OM1 − f_OM3 | `ocean_static`: `deptho` |
+| `porosity` | 1 | porosity, as MOM6 reads it with `data_override('OCN', 'por', …)` | the `data_override` porosity file (`raw`), or `ocean_cbed_day`: `cbed_por` at the surface (`history`) |
+| `mask` (optional) | 1 | 1 = run the column (`grid_kmt`); without it, depth > 0 | `ocean_static`: `wet`, less the cells the run never wrote |
+
+**Initial state** (`[input] restart`): the layout of MOM6's `generic_CBED.res.nc`
+(or `cbed_init.nc`): `cbed_om1 … cbed_talk` [mol m-3] on `(lev, y, x)`, 20
+layers, and the six fluxes `cbed_b_*_acc` [mol m-2 s-1] on `(y, x)`.
+
+`time` needs `units` and `calendar` (CF); if it names `bounds`, they define the
+time span the file covers.
+
+**From MOM6 output** (optional): `make_forcing_mom6.py` (section 4) writes the
+forcing and static files, as in the last columns above; the initial state is a
+MOM6 restart. Wet cells the run never wrote are left out of the mask, with a
+message (339 cells, 5–9 m deep, in NEUS25).
+
+### What `prepare.py` checks
+
+Before any job runs:
 - dimensions, names and units as above; one calendar for all files;
 - the run inside every file's span (unless `periodic`);
 - whole numbers of steps per run, record and segment;
@@ -442,7 +478,7 @@ mask, with a message (339 cells, 5–9 m deep, in NEUS25).
 - no missing value (forcing, static or restart) in a column to run; the first
   such columns are listed. Land is written as 0, so the program never reads NaN.
 
-**The initial state is read raw**, as FMS reads a restart: a `_FillValue` is not
+The initial state is read raw, as FMS reads a restart: a `_FillValue` is not
 turned into missing. This matters for `cbed_init.nc`, which declares
 `_FillValue = 0` and holds real zeros (all six `cbed_b_*_acc`).
 
@@ -468,13 +504,11 @@ turned into missing. This matters for `cbed_init.nc`, which declares
 `cbed_b_*_acc` on `(y, x)`, 0 in masked blocks. It is the next segment's initial
 state, and can start MOM6.
 
-Both files are written by rank 0, with ordinary (serial) netCDF-4: for each
-field it gathers the blocks of all ranks and writes the whole map in one piece.
-On the network filesystem `/scratch` this is much faster than every rank writing
-its own block through parallel netCDF (MPI-IO), which makes many small
-synchronised writes: one point-year took 127 s with parallel writes and 4 s on
-a local disk; the NEUS25 restart took more than eight minutes, now about one
-second.
+Both files are written by rank 0 with ordinary (serial) netCDF-4: for each field
+it gathers the blocks of all ranks and writes the whole map in one piece. On a
+network filesystem such as `/scratch` this is far faster than parallel netCDF
+(MPI-IO), whose many small synchronised writes made one point-year take 127 s
+instead of 4 s.
 
 ## 9. Differences from CBED in MOM6
 
@@ -493,9 +527,9 @@ second.
   COBALT settings change.
 - **One water level.** Only the bottom cell is represented (`nk = 1`), at the
   bottom depth of the static file.
-- **Intel nodes only.** Like the model's Intel build, the program stops on AMD
-  CPUs ("Please verify that both the operating system and the processor
-  support Intel(R) X87, …").
+- **Intel build, Intel nodes.** Like the model's Intel build, `bin/cbed_standalone`
+  stops on AMD CPUs ("Please verify that both the operating system and the
+  processor support Intel(R) X87, …"). The GNU build runs on any x86-64 CPU.
 - **MPI transport.** `intel.env` pins UCX to InfiniBand and asks for the
   `openib` transport, which OpenMPI 5 does not have, and not every `sharing`
   node has InfiniBand. `mpi.env` uses OpenMPI's shared memory and TCP instead;
@@ -505,7 +539,11 @@ second.
 
 **The synthetic test** (section 3) checks the program against itself:
 decomposition, mask tables and segments bitwise, the carbon budget, and periodic
-forcing. Run it after any change.
+forcing. Run it after any change. On 2026-11-30 it passed with both builds, with
+the same printed results; the GNU build differs from the Intel build by at most
+3.5e-13 (relative, `talk_flux`; the other fluxes 2.8e-15, the restart 2.0e-15) over
+the two years of the point, and is about 1.4 times slower (it checks array
+bounds).
 
 **Against the Python column runner** `cbed_fortran_py`
 (`/scratch/d.sasaki/mom_experiments2/202611_cbed/cbed_1D_station/cbed_fortran_py`),
@@ -526,9 +564,10 @@ Python runner from 1900. Against MOM6's own CBED (1D NEUS25, 2018) the Python
 runner gives annual-mean O2, DIC and burial fluxes within 1 % and NO3 within
 about 4 % (its `README.md`).
 
-Not yet checked for this program: runs across several nodes. The seasonal cost model (section 6) is
-derived from the adaptive-step rule and agrees with the measured times, but was
-not measured per column; the bias of monthly means (section 5) is derived here.
+Not yet checked for this program: runs across several nodes. The seasonal cost
+model (section 6) is derived from the adaptive-step rule and agrees with the
+measured times, but was not measured per column; the bias of monthly means
+(section 5) is derived here.
 
 ## 11. Disclaimer
 

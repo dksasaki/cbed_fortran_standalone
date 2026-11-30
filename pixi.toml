@@ -21,3 +21,15 @@ dask = "*"          # xr.open_mfdataset in make_forcing_mom6.py (raw layout)
 netcdf4 = "*"
 cftime = "*"
 nco = "*"           # ncdump, ncks: to look at the files
+
+# A GNU toolchain to build and run the Fortran program anywhere (README section 2):
+#   pixi install -e gnu
+#   pixi run -e gnu ./build.sh gnu        -> bin/cbed_standalone_gnu
+# The default build uses the model's own Intel toolchain (mpi.env) instead.
+[feature.gnu.dependencies]
+fortran-compiler = "*"
+openmpi = "*"
+netcdf-fortran = "*"
+
+[environments]
+gnu = ["gnu"]
