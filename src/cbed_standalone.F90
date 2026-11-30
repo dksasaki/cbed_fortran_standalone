@@ -150,7 +150,7 @@ program cbed_standalone
       endif
    enddo
 
-   call close_output(out)
+   call close_output(out, dom)
    call close_forcing(forcing)
    call get_state(states)
    acc(:, :, 1) = cbed%cbed_b_o2_acc(1:ni, 1:nj)

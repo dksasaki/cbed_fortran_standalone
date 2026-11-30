@@ -22,7 +22,7 @@ published version instead.
 
 1. [Files](#1-files)
 2. [Building and running](#2-building-and-running)
-3. [A run in one example](#3-a-run-in-one-example)
+3. [The synthetic test](#3-the-synthetic-test)
 4. [Programs and scripts](#4-programs-and-scripts)
 5. [Time: forcing and output means](#5-time-forcing-and-output-means)
 6. [Parallel runs and segments](#6-parallel-runs-and-segments)
@@ -45,8 +45,13 @@ cbed_standalone_fortran/
 ├── mpi.env                   compilers, OpenMPI, netCDF of the model; MPI transport (section 9)
 ├── run.sbatch                one SLURM job: one namelist of a run directory
 ├── submit.sh                 submits a run directory; segments chain (section 6)
-├── run.example.toml          1D NEUS25, 2018, 4 ranks (section 3)
-├── neus25_2019.toml          regional NEUS25, 2019, 56 ranks
+├── run.example.toml          1D NEUS25 from MOM6 output, 2018, 4 ranks (optional)
+├── neus25_2019.toml          regional NEUS25 from MOM6 output, 2019, 56 ranks (optional)
+├── tests/                    the synthetic test (section 3)
+│   ├── run_tests.sh              the whole test: inputs, runs, checks
+│   ├── make_synthetic.py         writes the synthetic inputs with xarray
+│   ├── check.py                  compares the runs, checks the results
+│   └── *.toml                    point, grid4x4, grid4x4_land, point_segments
 ├── src/                      the Fortran program
 │   ├── cbed_standalone.F90       main program: CBED on the block, step loop, means
 │   ├── cbed_forcing.F90          time interpolation (section 5)
@@ -99,7 +104,7 @@ directly with `python`.
 |---|---|---|
 | Intel `ifx` | 2025.0.4 | compiler, with the REPRO flags of the model's `intel.mk` |
 | OpenMPI | 5.0.5 | MPI |
-| netCDF-Fortran, netCDF-C, HDF5 | 4.6.1, 4.9.2, 1.14.3 | input, parallel output |
+| netCDF-Fortran, netCDF-C, HDF5 | 4.6.1, 4.9.2, 1.14.3 | input and output |
 | `python` | 3.12 | `prepare.py`, `make_forcing_mom6.py` (pixi) |
 | `numpy`, `xarray`, `dask`, `netcdf4`, `cftime` | 2.5, 2026.9, 2026.11, 1.7, 1.6 | reading and checking inputs, calendars (pixi) |
 | `nco` | 5.4 | `ncdump`, `ncks` to look at the files (pixi) |
@@ -131,39 +136,74 @@ Measured on 2026-11-30:
 | case | ranks | cost |
 |---|---|---|
 | 1D NEUS25, 16 columns, Δt = 900 s | 1 | 1.9 s per column-year (30 days in 2.5 s, idle node) |
-| regional NEUS25, 105 207 columns, Δt = 1200 s | 56 | 18 s (January) to 85 s (July) per simulated day; see section 6 |
+| regional NEUS25, 105 207 columns, Δt = 1200 s | 56 | 18 s (January) to 85 s (July) per simulated day, with the earlier parallel output; see section 6 |
+| synthetic test (section 3): a point, 2 years | 1 | 8 s; the whole test about 2 minutes |
 
 The regional run used about 4 GB of memory in total (SLURM `MaxRSS`), and writes
 about 4.1 GB of output per month with all 19 fields.
 
-## 3. A run in one example
+## 3. The synthetic test
 
-The 1D NEUS25 case (a 4 × 4 grid) for 2018, from the restart of 1 January 2018,
-on 4 ranks:
+The quickest way to see the program work, and to check it after a change. It
+needs no model output: `tests/make_synthetic.py` writes, with xarray, one
+seasonal year of bottom-water forcing, a static file and an initial state, for a
+point and for a 4 × 4 grid whose cells all equal the point. `tests/run_tests.sh`
+then prepares four runs, runs them on the current node and checks them.
 
 ```bash
 cd cbed_standalone_fortran
-pixi shell
-python python/make_forcing_mom6.py history /scratch/d.sasaki/mom_experiments2/202611_cbed/cbed_1D_station/MOM6_COBALT_NEUS25_1D/model/history/seg03 forcing/neus25_seg03
-python python/prepare.py run.example.toml runs/neus25_1d_2018
-exit
-./submit.sh runs/neus25_1d_2018
+./build.sh              # once (section 2)
+tests/run_tests.sh      # about 2 minutes; writes tests/synthetic and tests/runs
 ```
 
-`prepare.py` prints the size of the run and the ranks it needs
-(`16 columns on a 4 x 4 grid, 35040 steps in 1 segment(s) (cbed.nml), 4 ranks`).
-The job log then reads
+**The inputs** are typical of the NEUS25 shelf at 156 m (the 1D NEUS25 run of
+2018), as 12 monthly samples of a 365-day year (`calendar = "noleap"`):
+
+| field | shape |
+|---|---|
+| organic rain `fntot_btm` | mean 1.25e-8 mol N m-2 s-1, ± 80 %, peak in mid-April (spring bloom); the other sinking fluxes and `nh4_btm` follow it |
+| `btm_temp` | 8.9 ± 1.5 °C, peak in mid-September |
+| `btm_o2` | 2.08e-4 ∓ 0.2e-4 mol kg-1, lowest in mid-October |
+| `btm_no3`, `btm_dic`, `btm_alk`, `flithdet_btm` | constant |
+| static | depth 156 m, porosity 0.55 |
+| initial state | porewater at the bottom-water values, OM1 decreasing with depth, OM2 and OM3 uniform |
+
+**The runs** cover two years with `periodic = true` (the year repeats), Δt =
+1200 s and daily output:
+
+| run | grid | ranks | what it tests |
+|---|---|---|---|
+| `point` | 1 × 1 | 1 | the reference |
+| `grid4x4` | 4 × 4, layout 2 × 2 | 4 | decomposition and output: every column must equal `point` |
+| `grid4x4_land` | 4 × 4 with a 2 × 2 block of land, `mask_table = "auto"` | 3 | mask tables: the land block gets no rank |
+| `point_segments` | 1 × 1, `segment_days = 365` | 1 | segments: two 1-year runs through the restart must equal `point` |
+
+**The checks** (`tests/check.py`) printed on 2026-11-30:
 
 ```
-cbed_standalone: grid 4 x 4, 4 ranks (layout 2 x 2)
-   16 columns, 35040 steps of 900.0 s from 2018-01-01 00:00:00 (cbed.nml)
-   output record 36 of 365 (7.0 s)
-   ...
-cbed_standalone: done in ...; wrote cbed_output.nc and generic_CBED.res.nc
+1. decomposition: grid4x4 (4 ranks) = point (1 rank)    ok  (bitwise, 16 columns x 19 fields and the restart)
+2. mask table: grid4x4_land (3 ranks)                   ok  (bitwise, 12 sea columns = point, 4 land cells fill; mask_table.1.2x2)
+3. segments: two 1-year segments = one 2-year run       ok  (bitwise, 730 daily records and the restart)
+4. finite output, carbon budget within 1 %              ok
+   year   rain   remin  burial  storage  [mol C m-2 yr-1]   error
+      1  2.612   2.044   0.434   +0.135                    +0.0435 %
+      2  2.612   2.059   0.433   +0.119                    -0.0002 %
+5. seasonal cycle (annual means [mol m-2 yr-1], year 1 -> year 2)
+   o2_flux      +2.135 ->   +2.182
+   dic_flux     -1.960 ->   -2.030
+   burial_om    +0.434 ->   +0.433
+   o2_flux in year 2: 1.123 (day 289) to 3.002 (day 125)
+all checks passed
 ```
 
-and `runs/neus25_1d_2018/` holds `cbed_output.nc` (365 daily means) and
-`generic_CBED.res.nc` (the state on 1 January 2019).
+The carbon budget compares the organic rain (`fntot_btm` × 106/16) with
+remineralisation, burial and the change of the OM inventory; the year-1 error
+is the initial adjustment of the synthetic state. The O2 flux into the sediment
+peaks after the spring bloom and is lowest when the bottom water has least O2.
+
+To start a case of your own, copy one of `tests/*.toml` and point `[input]` to
+your files (section 7). From MOM6 output, `run.example.toml` (1D NEUS25) and
+`neus25_2019.toml` (regional NEUS25) are complete examples.
 
 ## 4. Programs and scripts
 
@@ -386,7 +426,7 @@ split of the organic rain into OM1–3, `porosity` [1] is the field MOM6 reads w
 `data_override`, and `mask` (optional) marks the columns to run (else
 depth > 0).
 
-**From MOM6 output** (`make_forcing_mom6.py`). Totals that a run does not write
+**From MOM6 output** (optional, `make_forcing_mom6.py`). Totals that a run does not write
 are summed from the pool fluxes as `generic_COBALT.F90` defines them:
 `fntot_btm` = `fndet + fndi + fnsm + fnmd + fnlg` (all `_btm`), and the same for
 P and Fe; `fsitot_btm` = `fsidet + fsilg + fsimd`. NH4 is taken at the deepest
@@ -421,15 +461,20 @@ turned into missing. This matters for `cbed_init.nc`, which declares
 - Coordinates: `time` [days since `start_date`, middle of the record], `layer`,
   `lat`, `lon`; `dz` and `z` [m] give the CBED grid.
 - Land and masked blocks are 1e20 (`_FillValue`, `missing_value`).
-- All ranks write into one file (parallel netCDF-4), in chunks of one map (one
-  time, one layer), so maps read fast.
+- In chunks of one map (one time, one layer), so maps read fast.
 
 `generic_CBED[.segNN].res.nc` is the state at the end, in the layout of MOM6's
 `generic_CBED.res.nc`: `cbed_om1 … cbed_talk` on `(lev, y, x)` and the six
 `cbed_b_*_acc` on `(y, x)`, 0 in masked blocks. It is the next segment's initial
-state, and can start MOM6. Rank 0 gathers the blocks and writes each variable
-in one piece: about one second, where every rank writing its own block took
-more than eight minutes on the shared filesystem.
+state, and can start MOM6.
+
+Both files are written by rank 0, with ordinary (serial) netCDF-4: for each
+field it gathers the blocks of all ranks and writes the whole map in one piece.
+On the network filesystem `/scratch` this is much faster than every rank writing
+its own block through parallel netCDF (MPI-IO), which makes many small
+synchronised writes: one point-year took 127 s with parallel writes and 4 s on
+a local disk; the NEUS25 restart took more than eight minutes, now about one
+second.
 
 ## 9. Differences from CBED in MOM6
 
@@ -454,13 +499,18 @@ more than eight minutes on the shared filesystem.
 - **MPI transport.** `intel.env` pins UCX to InfiniBand and asks for the
   `openib` transport, which OpenMPI 5 does not have, and not every `sharing`
   node has InfiniBand. `mpi.env` uses OpenMPI's shared memory and TCP instead;
-  the ranks exchange little data.
+  the ranks exchange little data (only the output, gathered on rank 0).
 
 ## 10. Checks
 
-Results on 2026-11-30, against the Python column runner `cbed_fortran_py`
-(`/scratch/d.sasaki/mom_experiments2/202611_cbed/cbed_1D_station/cbed_fortran_py`) with the same inputs. It runs the same `generic_CBED.F90`, one column
-at a time:
+**The synthetic test** (section 3) checks the program against itself:
+decomposition, mask tables and segments bitwise, the carbon budget, and periodic
+forcing. Run it after any change.
+
+**Against the Python column runner** `cbed_fortran_py`
+(`/scratch/d.sasaki/mom_experiments2/202611_cbed/cbed_1D_station/cbed_fortran_py`),
+with the same inputs. It runs the same `generic_CBED.F90`, one column at a time.
+Results on 2026-11-30:
 
 | check | result |
 |---|---|
@@ -468,14 +518,15 @@ at a time:
 | 2. regional NEUS25 2019, 56 ranks, first 5 days, 249 columns, 12 fields | max relative difference 1.1e-14; every wet cell finite, land 1e20; restart in MOM6 layout (x 430, y 396, lev 20) |
 | 3. a wrong number of ranks | stops with `running on 1 ranks, but layout 6 x 12 less 16 masked blocks needs 56 ranks` |
 
+Check 1 was repeated after the output became serial (rank 0), with the same
+result; check 2 was made with the earlier parallel output.
+
 The differences are round-off: the program counts time from the run origin, the
 Python runner from 1900. Against MOM6's own CBED (1D NEUS25, 2018) the Python
 runner gives annual-mean O2, DIC and burial fluxes within 1 % and NO3 within
 about 4 % (its `README.md`).
 
-Not yet checked for this program: that a chain of segments equals one run
-bitwise (checked for the Python runner: two half-years equal one year), periodic
-forcing, and runs across several nodes. The seasonal cost model (section 6) is
+Not yet checked for this program: runs across several nodes. The seasonal cost model (section 6) is
 derived from the adaptive-step rule and agrees with the measured times, but was
 not measured per column; the bias of monthly means (section 5) is derived here.
 

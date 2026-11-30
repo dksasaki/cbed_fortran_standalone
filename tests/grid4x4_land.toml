@@ -1,0 +1,29 @@
+# grid4x4_land.toml - the 4 x 4 grid with its lower-left 2 x 2 block as land: the automatic
+# FMS mask table masks that block, so 3 ranks; the other 12 cells must equal the point.
+# Made and run by run_tests.sh; inputs written by make_synthetic.py.
+
+[input]
+forcing = ["synthetic/grid4x4_land/forcing.nc"]      # one seasonal year, 12 monthly samples
+static = "synthetic/grid4x4_land/static.nc"
+restart = "synthetic/grid4x4_land/initial.nc"
+
+[time]
+start = "2001-01-01"            # calendar noleap (from the forcing)
+end = "2003-01-01"              # two years
+dt = 1200.0
+output_interval = 86400.0       # daily means
+periodic = true                 # the forcing year repeats
+
+
+[model]
+rho0 = 1035.0
+adaptive = true
+
+[output]
+file = "cbed_output.nc"
+restart = "generic_CBED.res.nc"
+deflate_level = 1
+
+[parallel]
+layout = [2, 2]
+mask_table = "auto"             # the land block gets no rank

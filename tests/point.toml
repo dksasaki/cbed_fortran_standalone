@@ -1,0 +1,27 @@
+# point.toml - the synthetic point (1 x 1), 1 rank.
+# Made and run by run_tests.sh; inputs written by make_synthetic.py.
+
+[input]
+forcing = ["synthetic/point/forcing.nc"]      # one seasonal year, 12 monthly samples
+static = "synthetic/point/static.nc"
+restart = "synthetic/point/initial.nc"
+
+[time]
+start = "2001-01-01"            # calendar noleap (from the forcing)
+end = "2003-01-01"              # two years
+dt = 1200.0
+output_interval = 86400.0       # daily means
+periodic = true                 # the forcing year repeats
+
+
+[model]
+rho0 = 1035.0
+adaptive = true
+
+[output]
+file = "cbed_output.nc"
+restart = "generic_CBED.res.nc"
+deflate_level = 1
+
+[parallel]
+layout = [1, 1]

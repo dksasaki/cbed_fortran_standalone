@@ -20,3 +20,6 @@ runs/
 
 # SLURM logs (run.sbatch)
 cbed_sa.*.out
+
+# the synthetic test: its inputs and runs (tests/run_tests.sh)
+tests/synthetic/
