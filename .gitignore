@@ -1,0 +1,22 @@
+# .gitignore of cbed_standalone_fortran: everything that build.sh, pixi, the
+# Python scripts or the jobs regenerate. Tracked: sources, scripts, configurations,
+# README, pixi.toml and pixi.lock (the exact Python environment).
+
+# build products (build.sh)
+build/
+bin/
+*.o
+*.mod
+
+# the Python environment (pixi install) and Python caches
+.pixi/
+__pycache__/
+*.pyc
+
+# data: standard forcing files and run directories (large; made by the scripts)
+forcing/
+runs/
+*.nc
+
+# SLURM logs (run.sbatch)
+cbed_sa.*.out

@@ -1,0 +1,40 @@
+# standard.toml - the input standard of run_cbed.py.
+#
+# Every netCDF file the runner reads (forcing, static, restart) is first renamed to the
+# standard dimension names below. A file may use any one alias per standard name;
+# a file with two aliases of the same standard name (e.g. both "lat" and "yh") is
+# rejected, because it is ambiguous which one is meant.
+#
+# The variables are not renamed: a forcing file must use the names and units below.
+# Adapters (make_forcing_mom6.py, ...) write files that follow this standard.
+
+[dimensions]
+time = ["time", "Time", "t"]
+lat = ["lat", "latitude", "yh", "y", "nlat", "nj"]
+lon = ["lon", "longitude", "xh", "x", "nlon", "ni"]
+layer = ["layer", "lev", "cbedlayer", "l"]
+
+# The 13 bottom-forcing variables, dimensions (time, lat, lon), in COBALT units.
+# Different variables may sit in different files with different time axes
+# (e.g. monthly fluxes and daily temperature); each variable must be in exactly one.
+[forcing]
+fntot_btm = { units = "mol m-2 s-1", long_name = "total N sinking flux to the bottom" }
+btm_o2 = { units = "mol kg-1", long_name = "bottom O2" }
+btm_no3 = { units = "mol kg-1", long_name = "bottom NO3" }
+btm_dic = { units = "mol kg-1", long_name = "bottom dissolved inorganic carbon" }
+btm_alk = { units = "eq kg-1", long_name = "bottom alkalinity" }
+nh4_btm = { units = "mol kg-1", long_name = "NH4 in the bottom cell" }
+btm_temp = { units = "degC", long_name = "bottom temperature" }
+fcadet_arag_btm = { units = "mol m-2 s-1", long_name = "aragonite sinking flux to the bottom" }
+fcadet_calc_btm = { units = "mol m-2 s-1", long_name = "calcite sinking flux to the bottom" }
+fsitot_btm = { units = "mol m-2 s-1", long_name = "total Si sinking flux to the bottom" }
+flithdet_btm = { units = "g m-2 s-1", long_name = "lithogenic sinking flux to the bottom" }
+ffetot_btm = { units = "mol m-2 s-1", long_name = "total Fe sinking flux to the bottom" }
+fptot_btm = { units = "mol m-2 s-1", long_name = "total P sinking flux to the bottom" }
+
+# Fields per column, dimensions (lat, lon). "mask" is optional (1 = run the column);
+# without it, every column with depth > 0 is run.
+[static]
+depth = { units = "m", long_name = "bottom depth" }
+porosity = { units = "1", long_name = "CBED porosity" }
+mask = { units = "1", long_name = "columns to run", optional = true }

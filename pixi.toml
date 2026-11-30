@@ -1,0 +1,23 @@
+# The Python environment of cbed_standalone_fortran: preparing the inputs
+# (python/make_forcing_mom6.py, python/prepare.py). Install once, here:
+#
+#   pixi install          # python, numpy, xarray, netCDF -> .pixi/
+#   pixi shell            # a shell in the environment; then run the scripts with python
+#
+# The Fortran program does not use this environment: it is built and run with the
+# model's toolchain (mpi.env, README section 2).
+
+[workspace]
+name = "cbed_standalone"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[dependencies]
+python = "3.12.*"
+numpy = "*"
+xarray = "*"
+dask = "*"          # xr.open_mfdataset in make_forcing_mom6.py (raw layout)
+netcdf4 = "*"
+cftime = "*"
+nco = "*"           # ncdump, ncks: to look at the files

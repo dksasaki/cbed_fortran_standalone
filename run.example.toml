@@ -1,0 +1,39 @@
+# run.example.toml - one run of cbed_standalone. Relative paths are relative to this file.
+#
+#   pixi shell                    (in cbed_standalone_fortran/)
+#   python python/make_forcing_mom6.py history /scratch/d.sasaki/mom_experiments2/202611_cbed/cbed_1D_station/MOM6_COBALT_NEUS25_1D/model/history/seg03 forcing/neus25_seg03
+#   python python/prepare.py run.example.toml runs/neus25_1d_2018
+#   exit                          (leave the pixi shell)
+#   ./submit.sh runs/neus25_1d_2018            (SLURM, 4 ranks)
+#
+# This example: MOM6_COBALT_NEUS25_1D (a 4 x 4 grid), year 2018 (seg03), from the
+# restart of Jan 1 2018 (RESTART_seg02), on 4 ranks (2 x 2 blocks of 2 x 2 cells).
+
+[input]
+# standard files (standard.toml), e.g. made by python/make_forcing_mom6.py
+forcing = ["forcing/neus25_seg03/forcing_btm.nc",          # monthly
+           "forcing/neus25_seg03/forcing_nh4.nc",          # monthly
+           "forcing/neus25_seg03/forcing_temp.nc"]         # daily
+static = "forcing/neus25_seg03/static.nc"                   # depth, porosity, mask
+restart = "/scratch/d.sasaki/mom_experiments2/202611_cbed/cbed_1D_station/MOM6_COBALT_NEUS25_1D/model/RESTART_seg02/generic_CBED.res.nc"
+
+[time]
+start = "2018-01-01"            # dates on the calendar of the forcing files
+end = "2019-01-01"              # exclusive
+dt = 900.0                      # model step [s], as MOM6's tracer step (DT_THERM)
+output_interval = 86400.0       # averaging block of the output [s], a multiple of dt
+periodic = false                # true: repeat the forcing span (a climatology)
+
+[model]
+rho0 = 1035.0                   # [kg m-3], as MOM6's RHO_0
+adaptive = true                 # CBED's adaptive sub-stepping
+
+[output]
+file = "cbed_output.nc"
+restart = "generic_CBED.res.nc"
+# fields = ["o2_flux", "dic_flux", "burial_om"]     # a subset; default: all 19
+deflate_level = 1
+
+[parallel]
+layout = [2, 2]                 # lon x lat blocks, as MOM6's LAYOUT
+# mask_table = "/scratch/d.sasaki/mom_experiments2/202611_cbed/202611_nocbed/INPUT/mask_table.2.4x4"   # FMS mask table (optional)
